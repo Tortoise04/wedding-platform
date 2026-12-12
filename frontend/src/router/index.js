@@ -89,7 +89,8 @@ router.beforeEach((to) => {
   const needAuth = to.matched.some(r => r.meta.auth)
   const needRoles = to.matched.find(r => r.meta.roles)?.meta.roles
 
-  if (needAuth && !token) return '/login'
+  // 未登录时把目标地址带上,登录后回原地(例如从服务详情点「立即预约」)
+  if (needAuth && !token) return { path: '/login', query: { redirect: to.fullPath } }
   if (needRoles && !needRoles.includes(role)) {
     return role === 'ADMIN' ? '/admin' : role === 'MERCHANT' ? '/merchant' : '/home'
   }

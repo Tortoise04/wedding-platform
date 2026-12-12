@@ -68,12 +68,13 @@
 
 <script setup>
 import { ref, reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '@/api/http'
 import { setAuth } from '@/store/auth'
 
 const router = useRouter()
+const route = useRoute()
 const loading = ref(false)
 const form = reactive({ name: '', password: '' })
 
@@ -86,6 +87,9 @@ const resetLoading = ref(false)
 const reset = reactive({ username: '', phone: '', newPassword: '' })
 
 function goHome(role) {
+  // 优先回到"触发登录的那一页"(如服务详情),没有才按角色进默认首页
+  const redirect = route.query.redirect
+  if (redirect) { router.push(String(redirect)); return }
   if (role === 'ADMIN') router.push('/admin')
   else if (role === 'MERCHANT') router.push('/merchant')
   else router.push('/user')

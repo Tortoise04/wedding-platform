@@ -73,7 +73,7 @@
           <span v-if="schedSummary && !isOffShelf" class="bar-chip">{{ schedSummary }}</span>
         </div>
         <div class="bookbar-act">
-          <el-button type="primary" class="buy-btn" :disabled="isOffShelf" @click="!isOffShelf && (orderVisible = true)">立即预约</el-button>
+          <el-button type="primary" class="buy-btn" :disabled="isOffShelf" @click="startBooking">立即预约</el-button>
           <el-button class="buy-btn" @click="toggleFavorite">{{ favorited ? '已收藏' : '收藏' }}</el-button>
           <el-button link type="primary" @click="startConsult">咨询商家</el-button>
         </div>
@@ -82,7 +82,7 @@
       <!-- 滚过首屏后浮一条细条兜底：动的只有它，不是整张价格卡 -->
       <div v-show="showBar" class="bookbar-fixed">
         <p class="bookbar-fixed-price"><em>¥</em>{{ priceText(service.price) }}<span class="buy-unit">/{{ service.unit || '场' }}</span></p>
-        <el-button type="primary" :disabled="isOffShelf" @click="!isOffShelf && (orderVisible = true)">立即预约</el-button>
+        <el-button type="primary" :disabled="isOffShelf" @click="startBooking">立即预约</el-button>
       </div>
 
       <div class="layout">
@@ -178,7 +178,7 @@
               <el-icon class="hint-icon"><Calendar /></el-icon>
               <div class="hint-body">
                 <p class="hint-text">商家尚未发布可预约档期</p>
-                <el-button link type="primary" :disabled="isOffShelf" @click="!isOffShelf && (orderVisible = true)">立即预约</el-button>
+                <el-button link type="primary" :disabled="isOffShelf" @click="startBooking">立即预约</el-button>
               </div>
             </div>
           </section>
@@ -355,7 +355,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '@/api/http'
-import { getToken } from '@/store/auth'
+import { getRole, getToken } from '@/store/auth'
 import { coverFor, categoryName } from '@/lib/imagery'
 
 const route = useRoute()
@@ -383,6 +383,8 @@ const bookbarEl = ref(null)
 const showBar = ref(false)
 
 const orderVisible = ref(false)
+// 商家自己的店铺 id(只有 MERCHANT 角色会去拉),用来拦"预约自己店铺的服务"
+const ownMerchantId = ref(null)
 const submitting = ref(false)
 const orderFormRef = ref(null)
 const order = reactive({ weddingDate: null, guestCount: null, quantity: 1, budgetMin: null, budgetMax: null, remark: '' })
@@ -578,8 +580,48 @@ async function submitOrder() {
 }
 
 function requireLogin() {
-  if (!getToken()) { ElMessage.warning('请先登录'); router.push('/login'); return false }
+  if (!getToken()) {
+    ElMessage.warning('请先登录')
+    // 带上当前页地址,登录后回到这里继续,而不是回首页
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return false
+  }
   return true
+}
+
+// 商家身份:拉一次自己的店铺 id,用来拦"自己买自己"
+async function loadMyShop() {
+  if (getRole() !== 'MERCHANT') return
+  try {
+    const shop = await http.get('/merchant/my')
+    ownMerchantId.value = shop?.id ?? null
+  } catch (e) {
+    // 没有店铺(还没入驻成功)就按普通浏览处理,不拦
+  }
+}
+
+// 管理员是治理者,不参与交易 —— 点预约直接说明,不弹下单框
+const isAdmin = () => getRole() === 'ADMIN'
+
+// 「立即预约」入口:未登录先弹登录(不在选完时间之后才拦),管理员直接告知不下单
+function startBooking() {
+  if (isOffShelf.value) return
+  if (!getToken()) {
+    ElMessage.warning('登录后才能预约')
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  if (isAdmin()) {
+    ElMessage.warning('管理员账号不参与交易，请使用普通用户账号预约')
+    return
+  }
+  // 商家是经营者:不能当"自我买家"
+  if (getRole() === 'MERCHANT' && ownMerchantId.value
+      && service.value && service.value.merchantId === ownMerchantId.value) {
+    ElMessage.warning('这是你自己店铺的服务，不能预约')
+    return
+  }
+  orderVisible.value = true
 }
 
 // ===== 用户评价：独立于详情请求，失败只降级这一段 =====
@@ -641,6 +683,7 @@ function onScroll() {
 onMounted(() => {
   load()
   loadEvaluations()
+  loadMyShop()
   window.addEventListener('scroll', onScroll, { passive: true })
   onScroll()
 })

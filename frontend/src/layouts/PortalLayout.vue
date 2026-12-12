@@ -12,7 +12,7 @@
         <div class="right">
           <template v-if="loggedIn">
             <span class="role">{{ roleLabel }}</span>
-            <el-button size="small" type="primary" round @click="goMine">进入我的</el-button>
+            <el-button size="small" type="primary" round @click="goMine">{{ mineLabel }}</el-button>
             <el-button size="small" round @click="logout">退出</el-button>
           </template>
           <template v-else>
@@ -21,6 +21,12 @@
         </div>
       </div>
     </header>
+    <!-- 管理员 / 商家浏览门户时的身份提示:默认定位是治理者 / 经营者,不是买家 -->
+    <div v-if="identityHint" class="role-bar">
+      <span class="rb-dot"></span>
+      <span>{{ identityHint }}</span>
+      <button class="rb-link" @click="goMine">返回{{ roleLabel }} →</button>
+    </div>
     <main class="content" :class="{ 'content--flush': isHome, 'content--tail-flush': isDetail }"><router-view /></main>
     <footer class="foot">
       <div class="foot-inner">
@@ -63,6 +69,15 @@ const route = useRoute()
 const router = useRouter()
 const loggedIn = computed(() => !!getToken())
 const roleLabel = computed(() => ({ ADMIN: '管理端', MERCHANT: '商家端', USER: '用户端' }[getRole()] || '用户端'))
+// 按钮文案：管理员回治理台，商家回商家端，普通用户才是"我的"
+const mineLabel = computed(() => ({ ADMIN: '进入治理台', MERCHANT: '进入商家端' }[getRole()] || '进入我的'))
+// 身份条：只对管理员/商家出现，说清"当前身份不参与交易"
+const identityHint = computed(() => {
+  const r = getRole()
+  if (r === 'ADMIN') return '你正以管理员身份浏览门户：这里是治理视角，下单请用普通用户账号'
+  if (r === 'MERCHANT') return '你正以商家身份浏览门户：这里是经营视角，不能预约自己店铺的服务'
+  return ''
+})
 // 首页 Hero 需要贴着导航做全幅，只有首页去掉内容区上留白
 const isHome = computed(() => route.path === '/home')
 // 商品详情页内容本身就收在版心里，再垫 48px 会在页脚前空出一节
@@ -228,5 +243,18 @@ function logout() { clearAuth(); router.push('/home') }
 @media (max-width: 560px) {
   .role { display: none; }
   .nav-inner { gap: var(--space-4); }
+}
+
+/* 角色身份条 */
+.role-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px var(--gutter); font-size: var(--fs-xs);
+  color: var(--ink-soft); background: var(--rose-50);
+  border-bottom: 1px solid var(--border);
+}
+.role-bar .rb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rose-500); }
+.role-bar .rb-link {
+  margin-left: auto; border: 0; background: none; cursor: pointer;
+  color: var(--rose-600); font-size: var(--fs-xs);
 }
 </style>

@@ -10,7 +10,9 @@ import com.wedding.entity.WeddingOrder;
 import com.wedding.entity.WeddingService;
 import com.wedding.enums.OrderStatus;
 import com.wedding.exception.BusinessException;
+import com.wedding.entity.User;
 import com.wedding.repository.MerchantRepository;
+import com.wedding.repository.UserRepository;
 import com.wedding.repository.OrderStatusLogRepository;
 import com.wedding.repository.ServiceScheduleRepository;
 import com.wedding.repository.WeddingOrderRepository;
@@ -54,6 +56,8 @@ public class OrderServiceImpl implements OrderService {
     private final MerchantService merchantService;
     // 下单要确认目标商家还在营(店被停用后名下服务不该再接新单)
     private final MerchantRepository merchantRepository;
+    // 下单人的角色:管理员不参与交易,商家不能当"自我买家"
+    private final UserRepository userRepository;
 
     // 占住档期的订单状态:这三态说明"这一天已经被这单占着",其余(取消 / 拒单 / 已完成)不占。
     private static final List<OrderStatus> OCCUPYING_STATUS =
@@ -84,6 +88,20 @@ public class OrderServiceImpl implements OrderService {
         Merchant shop = merchantRepository.findById(service.getMerchantId()).orElse(null);
         if (shop != null && (shop.getStatus() == null || shop.getStatus() != 1)) {
             throw new BusinessException("该商家暂停营业，暂不可预约");
+        }
+
+        // ★ 角色定位:管理员是"治理者"不参与交易;商家是"经营者",不能预约自己店铺的服务。
+        //   这是业务规则(不是权限):管理员仍可进商家接口排查问题,但不能以买家身份下单。
+        User buyer = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException("用户不存在: " + userId));
+        if ("ADMIN".equals(buyer.getRole())) {
+            throw new BusinessException("管理员账号不参与交易，请使用普通用户账号预约");
+        }
+        if ("MERCHANT".equals(buyer.getRole())) {
+            Merchant own = merchantRepository.findByUserId(userId).orElse(null);
+            if (own != null && own.getId().equals(service.getMerchantId())) {
+                throw new BusinessException("不能预约自己店铺的服务");
+            }
         }
         Integer quantity = request.getQuantity();
         if (quantity == null || quantity <= 0) {
