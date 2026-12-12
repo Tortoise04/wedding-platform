@@ -49,7 +49,8 @@ http.interceptors.response.use(
       clearAuth()
       ElMessage.error('登录已过期,请重新登录')
       window.location.hash = '#/login'
-    } else if (status === 403 && /店铺已被平台停用/.test(msg)) {
+    } else if (status === 403 && /店铺已被平台停用|账号权限已变更/.test(msg)) {
+      // 两种"这张票已经不算数了"的 403:店铺被停用、账号角色被改 —— 统一按登录失效处置
       handleKicked(msg)
       return Promise.reject(Object.assign(error, { message: msg, __notified: true }))
     } else {

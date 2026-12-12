@@ -14,8 +14,9 @@ USE wedding;
 -- -----------------------------------------------------------------------------
 --  1) 三个演示账号：密码统一 123456，各占一个角色（测四档权限用）
 --
---  ⚠️ 当前登录逻辑是【明文比对】（见 UserServiceImpl.login），所以这里存明文。
---     需求 NFR-S-1 要求"密码加密存储"，这是已知的实现缺口，收尾时应改成 BCrypt。
+--  ⚠️ 这里存的是【明文】，不是漏改：应用启动时 PasswordMigrationRunner 会把明文
+--     就地迁成 BCrypt（2026-10-19 起登录走 passwordEncoder.matches），所以种子文件
+--     保持明文可读、首次启动自动加密。启动日志出现"明文密码迁移完成: 0 条"即已迁完。
 -- -----------------------------------------------------------------------------
 INSERT IGNORE INTO t_user (username, password, role, created_at) VALUES
   ('admin',    '123456', 'ADMIN',    NOW()),
@@ -40,11 +41,13 @@ INSERT IGNORE INTO t_category (name, sort_order, status, created_at) VALUES
 --  3) 给 merchant 账号一个【已审核通过】的店铺 —— 这样不用走一遍入驻审核
 --     就能直接测商家端（发布服务 / 接单 / 履约 / 店铺统计）。
 --
+--  ⚠️ 主键显式写 2，不交给自增：文档（账号速查 / 测试记录）里一直按 merchant_id=2
+--     引用这家演示店；自增会随建库顺序变成 1，导致"照文档敲的命令查不到数据"。
 --  ⚠️ 同上：t_merchant.created_at 已去掉默认值，这里显式补 NOW()。
 -- -----------------------------------------------------------------------------
 INSERT INTO t_merchant
-    (user_id, shop_name, business_scope, contact_phone, description, audit_status, audit_time, status, created_at)
-SELECT u.id, '缘集优选婚庆', '婚礼套餐/婚宴场地/司仪摄影/婚纱婚车', '13800000000',
+    (id, user_id, shop_name, business_scope, contact_phone, description, audit_status, audit_time, status, created_at)
+SELECT 2, u.id, '缘集优选婚庆', '婚礼套餐/婚宴场地/司仪摄影/婚纱婚车', '13800000000',
        '演示商家店铺（测试商家端用）', 'APPROVED', NOW(), 1, NOW()
 FROM t_user u
 WHERE u.username = 'merchant'

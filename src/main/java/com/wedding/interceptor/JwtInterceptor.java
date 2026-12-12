@@ -4,7 +4,9 @@ import com.wedding.annotation.RequireAdmin;
 import com.wedding.annotation.RequireLogin;
 import com.wedding.annotation.RequireMerchant;
 import com.wedding.entity.Merchant;
+import com.wedding.entity.User;
 import com.wedding.repository.MerchantRepository;
+import com.wedding.repository.UserRepository;
 import com.wedding.util.JwtUtil;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
@@ -34,6 +36,9 @@ public class JwtInterceptor implements HandlerInterceptor {
 
     // 商家每次请求都要确认店铺没被停用(旧 token 在停用后仍然有效)
     private final MerchantRepository merchantRepository;
+
+    // 每个请求都要确认账号还在、角色没被改 —— JWT 无状态,token 里只有签发时的快照
+    private final UserRepository userRepository;
 
     // 拦截每个 /api/** 请求:判定所需等级 → 取并验签 token → 等级不足则拦下。
     @Override
@@ -86,6 +91,23 @@ public class JwtInterceptor implements HandlerInterceptor {
 
             log.info("{} → 验签通过:role = {},等级 = {}",
                     request.getRequestURI(), role, userLevel);
+
+            // ★ 令牌即时失效:验签只证明"这张票是我们签的",不证明"这人现在还有权"。
+            //   JWT 无状态,token 里的 role 是签发那一刻的快照 —— 改角色之后旧 token 仍能用到过期。
+            //   所以每个请求回库核一次角色,以库里为准。
+            //   (商家"店铺停用"另由下方 merchantRepository 核;普通用户封禁不在任务书范围内,不做)
+            User user = userRepository.findById(userId).orElse(null);
+            if (user == null) {
+                log.warn("{} → token 对应的用户已不存在:userId = {}", request.getRequestURI(), userId);
+                return reject(response, 401, "登录凭证已失效,请重新登录");
+            }
+            if (user.getRole() == null || !user.getRole().equals(role)) {
+                log.warn("{} → 账号角色已变更(token = {},库内 = {}),要求重新登录",
+                        request.getRequestURI(), role, user.getRole());
+                return reject(response, 403, "账号权限已变更，请重新登录");
+            }
+            // 等级按库里的角色重算(与 token 一致才走到这里,重算只是保证"判定依据唯一")
+            userLevel = levelOf(user.getRole());
 
             // 等级不足即拒绝(身份有效但无权访问)
             if (userLevel < identify) {

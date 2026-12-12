@@ -28,6 +28,7 @@ uploads/*
 !uploads/.gitkeep
 
 # ---- 临时目录 / 备份 ----
+.tmp/
 .tmpbuild/
 .tmpwork/
 .tmpupload/
