@@ -17,6 +17,15 @@ public class UpdateMerchantRequest {
     // 店铺简介
     private String description;
 
+    // 所在城市（如 厦门市）
+    private String city;
+
+    // 区 / 县（如 思明区）
+    private String district;
+
+    // 详细地址（只展示到区）
+    private String address;
+
     // 店铺 Logo 路径
     private String logo;
 }

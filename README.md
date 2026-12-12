@@ -3,7 +3,7 @@
 > **一个单体应用，四端共用一套账号体系**：游客浏览门户、用户下单、商家履约、管理员治理。
 > 后端 Spring Boot 3 + JPA + MySQL，前端 Vue 3 + Vite + Element Plus，**前后端同仓**，从需求到测试的全套工程文档一起放在 `docs/`。
 
-`Java 17` · `Spring Boot 3.3.13` · `MySQL 8.0` · `Vue 3` · `Vite` · `Element Plus` · `JWT` · 18 张表 · 102 条接口 · 332 条验收用例
+`Java 17` · `Spring Boot 3.5.6` · `MySQL 8.0` · `Vue 3` · `Vite` · `Element Plus` · `JWT` · 25 张表 · 102 条接口 · 332 条验收用例
 
 ---
 
@@ -47,10 +47,10 @@
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Spring Boot 3.3.13 · Spring Data JPA(Hibernate) · MySQL 8.0 · JWT(jjwt) · spring-security-crypto(仅 BCrypt) · WebSocket |
+| 后端 | Spring Boot 3.5.6 · Spring Data JPA(Hibernate) · MySQL 8.0 · JWT(jjwt) · spring-security-crypto(仅 BCrypt) · WebSocket · Spring AI 1.0.3 |
 | 前端 | Vue 3 · Vite · Vue Router · Element Plus · axios |
 | 编译/运行 | Java 17 编译目标（本机 JDK 23 运行）· Node 24 · npm |
-| 数据 | 18 张表 / 4 个域（账号与商家 · 服务与检索 · 交易与履约 · 互动与治理） |
+| 数据 | 25 张表 / 4 个域（账号与商家 · 服务与检索 · 交易与履约 · 互动与治理） |
 
 ---
 
@@ -135,7 +135,7 @@ npm run dev
 | **[docs/架构说明.md](docs/架构说明.md)** | 分层、请求链路、18 表 4 域、两条状态机、五个关键机制 |
 | [docs/01_需求分析说明书.md](docs/01_需求分析说明书.md) | 15 个功能模块 / 33 条用例 / 6 类非功能需求 / 5 张业务流程图 |
 | [docs/02_系统总体设计说明书.md](docs/02_系统总体设计说明书.md) | **102 条接口全量清单** / 功能模块设计 / 关键技术设计 / 安全设计 |
-| [docs/03_数据库设计说明书.md](docs/03_数据库设计说明书.md) | 18 张表的字段 / 索引 / 约束 + 4 张分域 ER 图 |
+| [docs/03_数据库设计说明书.md](docs/03_数据库设计说明书.md) | 25 张表的字段 / 索引 / 约束 + 4 张分域 ER 图 |
 | [docs/04_测试用例与记录.md](docs/04_测试用例与记录.md) | **332 条用例全部通过** + 42 处缺陷记录（现象/根因/处理/证据） |
 | [docs/AI工程化说明.md](docs/AI工程化说明.md) | 这套代码与文档是怎么在 AI 参与下被约束产出的 |
 
@@ -148,7 +148,7 @@ npm run dev
 ```
 wedding-platform/
 ├── src/main/java/com/wedding/     后端（147 个 .java）
-│   ├── entity/          18 个实体，与 sql/schema.sql 的 18 张表一一对应
+│   ├── entity/          18 个实体，与 sql/schema.sql 的 25 张表一一对应
 │   ├── enums/           订单 / 争议 / 审核 / 处罚 / 举证类型等状态枚举
 │   ├── repository/      18 个数据访问接口（含聚合统计）
 │   ├── spec/            ServiceSpecs：检索条件的可组合拼装

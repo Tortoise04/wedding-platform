@@ -50,6 +50,21 @@ public class Merchant {
     @Column(name = "description", length = 500)
     private String description;
 
+    // 所在城市（门户按城市筛选、助手按城市匹配服务）
+    @Comment("所在城市")
+    @Column(name = "city", length = 50)
+    private String city;
+
+    // 区 / 县
+    @Comment("区 / 县")
+    @Column(name = "district", length = 50)
+    private String district;
+
+    // 详细地址（对外只展示到区）
+    @Comment("详细地址")
+    @Column(name = "address", length = 200)
+    private String address;
+
     // 店铺 Logo 路径
     @Column(name = "logo", length = 255)
     private String logo;

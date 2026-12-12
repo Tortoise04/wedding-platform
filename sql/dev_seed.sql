@@ -46,9 +46,9 @@ INSERT IGNORE INTO t_category (name, sort_order, status, created_at) VALUES
 --  ⚠️ 同上：t_merchant.created_at 已去掉默认值，这里显式补 NOW()。
 -- -----------------------------------------------------------------------------
 INSERT INTO t_merchant
-    (id, user_id, shop_name, business_scope, contact_phone, description, audit_status, audit_time, status, created_at)
+    (id, user_id, shop_name, business_scope, contact_phone, description, city, district, address, audit_status, audit_time, status, created_at)
 SELECT 2, u.id, '缘集优选婚庆', '婚礼套餐/婚宴场地/司仪摄影/婚纱婚车', '13800000000',
-       '演示商家店铺（测试商家端用）', 'APPROVED', NOW(), 1, NOW()
+       '演示商家店铺（测试商家端用）', '厦门市', '思明区', '思明区环岛东路 1 号', 'APPROVED', NOW(), 1, NOW()
 FROM t_user u
 WHERE u.username = 'merchant'
   AND NOT EXISTS (SELECT 1 FROM t_merchant m WHERE m.user_id = u.id);

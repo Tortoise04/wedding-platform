@@ -13,11 +13,11 @@ INSERT IGNORE INTO t_user (id, username, password, real_name, phone, role, statu
 (109, 'shunfeng','123456', '顺风婚车', '13800000109', 'MERCHANT', 1, NOW());
 
 -- ---------- 2. 店铺 ----------
-INSERT IGNORE INTO t_merchant (id, user_id, shop_name, business_scope, contact_phone, description, audit_status, status, created_at) VALUES
-(106, 106, '星河婚典',   '婚礼套餐 / 场地', '13800000106', '主打梦幻星空主题婚礼，擅长灯光与舞美设计。',           'APPROVED', 1, NOW()),
-(107, 107, '一诺摄影',   '婚礼跟拍 / 婚纱摄影', '13800000107', '十年纪实摄影，擅长捕捉婚礼中最自然的情绪瞬间。',       'APPROVED', 1, NOW()),
-(108, 108, '白纱婚纱馆', '婚纱礼服',       '13800000108', '上百款主纱与敬酒服，含试穿、妆造与清洗。',               'APPROVED', 1, NOW()),
-(109, 109, '顺风婚车',   '婚车车队',       '13800000109', '多款豪华车型，主车与跟车统一调度，准点接亲。',           'APPROVED', 1, NOW());
+INSERT IGNORE INTO t_merchant (id, user_id, shop_name, business_scope, contact_phone, description, city, district, address, audit_status, status, created_at) VALUES
+(106, 106, '星河婚典', '婚礼套餐 / 场地', '13800000106', '主打梦幻星空主题婚礼，擅长灯光与舞美设计。', '厦门市', '湖里区', '湖里区仙岳路 18 号', 'APPROVED', 1, NOW()),
+(107, 107, '一诺摄影', '婚礼跟拍 / 婚纱摄影', '13800000107', '十年纪实摄影，擅长捕捉婚礼中最自然的情绪瞬间。', '厦门市', '集美区', '集美区银江路 5 号', 'APPROVED', 1, NOW()),
+(108, 108, '白纱婚纱馆', '婚纱礼服', '13800000108', '上百款主纱与敬酒服，含试穿、妆造与清洗。', '厦门市', '思明区', '思明区中山路 33 号', 'APPROVED', 1, NOW()),
+(109, 109, '顺风婚车', '婚车车队', '13800000109', '多款豪华车型，主车与跟车统一调度，准点接亲。', '厦门市', '同安区', '同安区环城北路 7 号', 'APPROVED', 1, NOW());
 
 -- ---------- 3. 服务 ----------
 INSERT IGNORE INTO t_service (id, merchant_id, category_id, name, description, price, unit, audit_status, shelf_status, view_count, sales_count, score, created_at) VALUES

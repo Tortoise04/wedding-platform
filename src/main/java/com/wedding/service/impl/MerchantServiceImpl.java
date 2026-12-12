@@ -49,6 +49,9 @@ public class MerchantServiceImpl implements MerchantService {
         merchant.setBusinessScope(request.getBusinessScope());
         merchant.setContactPhone(request.getContactPhone());
         merchant.setDescription(request.getDescription());
+        merchant.setCity(request.getCity());
+        merchant.setDistrict(request.getDistrict());
+        merchant.setAddress(request.getAddress());
         merchant.setLogo(request.getLogo());
         merchant.setLicenseUrl(request.getLicenseUrl());
         merchant.setQualificationUrl(request.getQualificationUrl());
@@ -134,6 +137,9 @@ public class MerchantServiceImpl implements MerchantService {
         shop.setBusinessScope(request.getBusinessScope());
         shop.setContactPhone(request.getContactPhone());
         shop.setDescription(request.getDescription());
+        shop.setCity(request.getCity());
+        shop.setDistrict(request.getDistrict());
+        shop.setAddress(request.getAddress());
         shop.setLogo(request.getLogo());
         return merchantRepository.save(shop);
     }

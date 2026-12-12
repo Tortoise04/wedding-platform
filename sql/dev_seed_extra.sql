@@ -15,12 +15,12 @@ INSERT IGNORE INTO t_user (id, username, password, real_name, phone, role, statu
 (105, 'yuanqi',  '123456', '缘启婚车',   '13800000105', 'MERCHANT', 1, NOW());
 
 -- ---------- 2. 店铺（已过审、启用，门户可见） ----------
-INSERT IGNORE INTO t_merchant (id, user_id, shop_name, business_scope, contact_phone, description, audit_status, status, created_at) VALUES
-(101, 101, '花间集婚礼策划', '婚礼套餐 / 场地布置', '13800000101', '专注中式与轻奢西式婚礼全案，十年策划经验，让仪式有温度也有秩序。', 'APPROVED', 1, NOW()),
-(102, 102, '拾光影像',       '婚礼跟拍 / 婚纱摄影', '13800000102', '以纪实手法记录婚礼中最真实的情绪瞬间，拒绝千篇一律的摆拍。', 'APPROVED', 1, NOW()),
-(103, 103, '礼遇宴会场地',   '仪式场地 / 宴会厅',   '13800000103', '湖畔草坪与城市天际线宴会厅，满足从 30 人到 300 人的不同规模和氛围。', 'APPROVED', 1, NOW()),
-(104, 104, '囍匠司仪团',     '婚礼司仪 / 主持',     '13800000104', '中式、西式、双语主持，把流程讲清楚，也把情绪托起来。', 'APPROVED', 1, NOW()),
-(105, 105, '缘启婚车',       '婚车车队',            '13800000105', '豪华车队租赁，主婚车与跟车统一调度，准点接亲不慌乱。', 'APPROVED', 1, NOW());
+INSERT IGNORE INTO t_merchant (id, user_id, shop_name, business_scope, contact_phone, description, city, district, address, audit_status, status, created_at) VALUES
+(101, 101, '花间集婚礼策划', '婚礼套餐 / 场地布置', '13800000101', '专注中式与轻奢西式婚礼全案，十年策划经验，让仪式有温度也有秩序。', '厦门市', '思明区', '思明区环岛东路 12 号', 'APPROVED', 1, NOW()),
+(102, 102, '拾光影像', '婚礼跟拍 / 婚纱摄影', '13800000102', '以纪实手法记录婚礼中最真实的情绪瞬间，拒绝千篇一律的摆拍。', '厦门市', '湖里区', '湖里区金钟路 8 号', 'APPROVED', 1, NOW()),
+(103, 103, '礼遇宴会场地', '仪式场地 / 宴会厅', '13800000103', '湖畔草坪与城市天际线宴会厅，满足从 30 人到 300 人的不同规模和氛围。', '厦门市', '集美区', '集美区杏林湾路 66 号', 'APPROVED', 1, NOW()),
+(104, 104, '囍匠司仪团', '婚礼司仪 / 主持', '13800000104', '中式、西式、双语主持，把流程讲清楚，也把情绪托起来。', '厦门市', '思明区', '思明区湖滨南路 20 号', 'APPROVED', 1, NOW()),
+(105, 105, '缘启婚车', '婚车车队', '13800000105', '豪华车队租赁，主婚车与跟车统一调度，准点接亲不慌乱。', '厦门市', '翔安区', '翔安区翔安大道 9 号', 'APPROVED', 1, NOW());
 
 -- ---------- 3. 精选服务（覆盖 6 个分类，销量高 → 「精选服务」优先展示） ----------
 INSERT IGNORE INTO t_service (id, merchant_id, category_id, name, description, price, unit, audit_status, shelf_status, view_count, sales_count, score, created_at) VALUES
