@@ -16,4 +16,7 @@ public class AgentChatResponse {
 
     // 引用列表(服务端回填)
     private List<AgentCitation> citations;
+
+    // 调试轨迹(仅 debug=true 时返回)
+    private AgentTrace trace;
 }

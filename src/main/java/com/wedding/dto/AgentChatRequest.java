@@ -11,4 +11,7 @@ public class AgentChatRequest {
 
     // 续聊时带上会话 id
     private Long conversationId;
+
+    // true = 返回本次执行的调试轨迹(检索命中、耗时、注入的用户画像)
+    private Boolean debug;
 }

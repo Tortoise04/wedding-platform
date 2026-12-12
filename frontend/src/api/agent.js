@@ -12,3 +12,13 @@ export function agentChat(payload) {
 export function agentRecommend(payload) {
   return http.post('/agent/recommend', payload, { timeout: 20000 })
 }
+
+// 我的历史对话(按最近活跃排序)
+export function listConversations() {
+  return http.get('/agent/conversations')
+}
+
+// 某条历史对话的完整消息(后端会校验归属)
+export function getConversation(id) {
+  return http.get(`/agent/conversations/${id}`)
+}

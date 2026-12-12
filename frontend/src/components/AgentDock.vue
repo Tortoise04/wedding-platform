@@ -13,7 +13,9 @@
             </div>
           </div>
           <div class="head-actions">
-            <button v-if="messages.length" class="link" title="开始新对话" @click="reset">新对话</button>
+            <button class="link" :class="{ on: traceEnabled }" title="显示本次检索与耗时" @click="traceEnabled = !traceEnabled">轨迹</button>
+            <button class="link" title="历史对话" @click="toggleHistory">历史</button>
+            <button v-if="messages.length && !showHistory" class="link plus" title="开始新对话" @click="reset">＋</button>
             <button class="icon" title="收起" @click="open = false">×</button>
           </div>
         </header>
@@ -25,6 +27,20 @@
             <button class="primary" @click="goLogin">去登录</button>
             <p class="hint">登录后还能让我按预算和城市帮你挑服务。</p>
           </div>
+
+          <!-- 历史对话列表 -->
+          <template v-else-if="showHistory">
+            <div class="history-head">
+              <span>我的历史对话</span>
+              <button class="link" @click="showHistory = false">返回</button>
+            </div>
+            <p v-if="!history.length" class="empty">还没有历史对话，问一句就有了。</p>
+            <button v-for="c in history" :key="c.id" class="history-item" @click="openConversation(c.id)">
+              <span class="hi-title">{{ c.title || '未命名会话' }}</span>
+              <span class="hi-meta">{{ c.messageCount }} 条 · {{ fmtTime(c.updatedAt) }}</span>
+              <span v-if="c.lastMessage" class="hi-last">{{ c.lastMessage }}</span>
+            </button>
+          </template>
 
           <!-- 对话 -->
           <template v-else>
@@ -51,6 +67,26 @@
             <div v-if="loading" class="msg assistant">
               <div class="bubble typing"><i></i><i></i><i></i></div>
             </div>
+
+            <!-- 调试面板：这次回答到底做了什么（检索命中、耗时、注入的画像） -->
+            <details v-if="traceEnabled && lastTrace" class="trace" open>
+              <summary>本次调用轨迹 · {{ traceTotal }} ms</summary>
+              <div class="trace-row" v-for="s in lastTrace.steps" :key="s.name">
+                <span class="tr-name">{{ s.name }}</span>
+                <span class="tr-ms">{{ s.ms }}ms</span>
+                <span class="tr-detail">{{ s.detail }}</span>
+              </div>
+              <div class="trace-sub">检索命中（分数越高越相关）</div>
+              <div class="trace-hit" v-for="c in lastTrace.chunks" :key="c.chunkId">
+                <span class="th-idx">[{{ c.index }}]</span>
+                <span class="th-type">{{ c.sourceType }}#{{ c.sourceId }}</span>
+                <span class="th-score">{{ c.score }}</span>
+                <span class="th-title">{{ c.title }}</span>
+              </div>
+              <div class="trace-sub">注入的用户画像</div>
+              <p class="trace-profile">{{ lastTrace.userProfile }}</p>
+              <div class="trace-foot">prompt {{ lastTrace.promptChars }} 字 · 模型 {{ lastTrace.model }}</div>
+            </details>
           </template>
         </div>
 
@@ -74,7 +110,7 @@ import { nextTick, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getToken, getRole } from '@/store/auth'
-import { agentChat } from '@/api/agent'
+import { agentChat, getConversation, listConversations } from '@/api/agent'
 
 const route = useRoute()
 const router = useRouter()
@@ -84,6 +120,11 @@ const input = ref('')
 const loading = ref(false)
 const messages = ref([])
 const bodyRef = ref(null)
+const showHistory = ref(false)
+const history = ref([])
+const traceEnabled = ref(false)
+const lastTrace = ref(null)
+const traceTotal = computed(() => (lastTrace.value?.steps || []).reduce((a, s) => a + (s.ms || 0), 0))
 const conversationId = ref(Number(sessionStorage.getItem('agent_conv') || 0) || null)
 
 const loggedIn = computed(() => !!getToken())
@@ -137,7 +178,8 @@ async function send() {
   loading.value = true
   scrollBottom()
   try {
-    const data = await agentChat({ message: text, conversationId: conversationId.value })
+    const data = await agentChat({ message: text, conversationId: conversationId.value, debug: traceEnabled.value })
+    lastTrace.value = data.trace || null
     conversationId.value = data.conversationId
     sessionStorage.setItem('agent_conv', String(data.conversationId))
     messages.value.push({ role: 'assistant', content: data.answer, citations: data.citations || [] })
@@ -159,7 +201,46 @@ function openCitation(c) {
 function reset() {
   messages.value = []
   conversationId.value = null
+  lastTrace.value = null
   sessionStorage.removeItem('agent_conv')
+}
+
+// 历史对话列表
+async function toggleHistory() {
+  showHistory.value = !showHistory.value
+  if (!showHistory.value) return
+  try {
+    history.value = await listConversations()
+  } catch (e) {
+    ElMessage.error('历史对话加载失败')
+  }
+}
+
+// 打开一条历史：把消息灌回面板，会话 id 接着用
+async function openConversation(id) {
+  try {
+    const d = await getConversation(id)
+    messages.value = (d.messages || []).map(m => ({ role: m.role, content: m.content, citations: m.citations || [] }))
+    conversationId.value = d.id
+    sessionStorage.setItem('agent_conv', String(d.id))
+    lastTrace.value = null
+    showHistory.value = false
+    scrollBottom()
+  } catch (e) {
+    ElMessage.error('这条对话打不开了')
+  }
+}
+
+// 时间显示：今天只显示时分，早于今天就显示月日
+function fmtTime(t) {
+  if (!t) return ''
+  const d = new Date(t)
+  if (Number.isNaN(d.getTime())) return ''
+  const now = new Date()
+  const sameDay = d.toDateString() === now.toDateString()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return sameDay ? `${hh}:${mm}` : `${d.getMonth() + 1}-${d.getDate()} ${hh}:${mm}`
 }
 
 function goLogin() {
@@ -207,8 +288,10 @@ function goLogin() {
   color: #fff; font-size: var(--fs-sm); font-weight: 700;
 }
 .who strong { display: block; font-size: var(--fs-sm); color: var(--ink); }
-.who small { display: block; font-size: var(--fs-xs); color: var(--ink-faint); }
-.head-actions { display: flex; align-items: center; gap: 8px; }
+.who small { display: block; font-size: var(--fs-xs); color: var(--ink-faint); white-space: nowrap; }
+.head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.head-actions .link { white-space: nowrap; }
+.head-actions .plus { font-size: 15px; line-height: 1; }
 .head-actions .link {
   border: 0; background: none; color: var(--ink-soft); font-size: var(--fs-xs); cursor: pointer;
 }
@@ -292,4 +375,34 @@ function goLogin() {
   .panel { width: calc(100vw - 24px); height: 70vh; }
   .agent-dock { right: 12px; bottom: 76px; }
 }
+
+/* 历史列表 */
+.history-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: var(--fs-sm); color: var(--ink-soft); }
+.history-item {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); cursor: pointer;
+}
+.history-item:hover { border-color: var(--rose-200); background: var(--rose-50); }
+.hi-title { font-size: var(--fs-sm); color: var(--ink); font-weight: 600; }
+.hi-meta { font-size: var(--fs-xs); color: var(--ink-faint); }
+.hi-last { font-size: var(--fs-xs); color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { font-size: var(--fs-sm); color: var(--ink-faint); text-align: center; padding: 24px 0; }
+
+/* 调试轨迹 */
+.trace { margin-top: 10px; border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--surface); }
+.trace summary { cursor: pointer; font-size: var(--fs-xs); color: var(--ink-soft); }
+.trace-row { display: grid; grid-template-columns: 64px 44px 1fr; gap: 6px; font-size: var(--fs-xs); padding: 3px 0; border-bottom: 1px dotted var(--border); }
+.tr-name { color: var(--ink); font-weight: 600; }
+.tr-ms { color: var(--rose-600); text-align: right; }
+.tr-detail { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-sub { margin: 8px 0 4px; font-size: var(--fs-xs); color: var(--ink-faint); }
+.trace-hit { display: grid; grid-template-columns: 26px 1fr 34px; gap: 6px; font-size: var(--fs-xs); color: var(--ink-soft); padding: 2px 0; }
+.th-idx { color: var(--rose-600); }
+.th-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th-score { text-align: right; color: var(--ink); }
+.th-title { grid-column: 2 / 4; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-profile { font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.5; margin: 4px 0; }
+.trace-foot { font-size: var(--fs-xs); color: var(--ink-faint); margin-top: 6px; }
+.head-actions .link.on { color: var(--rose-600); font-weight: 600; }
 </style>

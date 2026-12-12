@@ -36,6 +36,21 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
 
     @Override
     public List<AgentCitation> searchByType(String query, String sourceType, int limit) {
+        List<ScoredChunk> hits = scored(query, sourceType, limit);
+        List<AgentCitation> out = new ArrayList<>();
+        int index = 1;
+        for (ScoredChunk hit : hits) {
+            out.add(toCitation(hit.chunk(), index++));
+        }
+        return out;
+    }
+
+    @Override
+    public List<ScoredChunk> searchScored(String query, int limit) {
+        return scored(query, null, limit);
+    }
+
+    private List<ScoredChunk> scored(String query, String sourceType, int limit) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
@@ -48,28 +63,25 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
                 ? chunkRepository.findAll()
                 : chunkRepository.findBySourceType(sourceType);
 
-        List<Map.Entry<AgentChunk, Double>> scored = new ArrayList<>();
+        List<ScoredChunk> scored = new ArrayList<>();
         for (AgentChunk c : chunks) {
             double score = score(c, tokens);
             if (score > 0) {
-                scored.add(Map.entry(c, score));
+                scored.add(new ScoredChunk(c, score));
             }
         }
-        scored.sort(Comparator.comparingDouble((Map.Entry<AgentChunk, Double> e) -> e.getValue()).reversed());
+        scored.sort(Comparator.comparingDouble(ScoredChunk::score).reversed());
 
         // 按来源去重截断
         Map<String, Integer> used = new HashMap<>();
-        List<AgentCitation> out = new ArrayList<>();
-        int index = 1;
-        for (Map.Entry<AgentChunk, Double> e : scored) {
-            AgentChunk c = e.getKey();
-            String key = c.getSourceType() + "#" + c.getSourceId();
-            int usedCount = used.getOrDefault(key, 0);
-            if (usedCount >= PER_SOURCE_CAP) {
+        List<ScoredChunk> out = new ArrayList<>();
+        for (ScoredChunk hit : scored) {
+            String key = hit.chunk().getSourceType() + "#" + hit.chunk().getSourceId();
+            if (used.getOrDefault(key, 0) >= PER_SOURCE_CAP) {
                 continue;
             }
-            used.put(key, usedCount + 1);
-            out.add(toCitation(c, index++));
+            used.merge(key, 1, Integer::sum);
+            out.add(hit);
             if (out.size() >= limit) {
                 break;
             }
