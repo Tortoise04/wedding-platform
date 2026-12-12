@@ -163,7 +163,14 @@ public class AgentChatServiceImpl implements AgentChatService {
         if (used.isEmpty()) {
             return all.subList(0, Math.min(3, all.size()));
         }
-        return all.stream().filter(c -> used.contains(c.getIndex())).collect(Collectors.toList());
+        // 去重:同一来源(如同一个服务的两段描述)只保留编号最小的那条,避免引用卡片重复
+        java.util.Map<String, AgentCitation> bySource = new java.util.LinkedHashMap<>();
+        for (AgentCitation c : all) {
+            if (used.contains(c.getIndex())) {
+                bySource.putIfAbsent(c.getSourceType() + "#" + c.getSourceId(), c);
+            }
+        }
+        return new ArrayList<>(bySource.values());
     }
 
     private String typeLabel(String type) {

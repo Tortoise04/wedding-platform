@@ -1,0 +1,14 @@
+import http from './http'
+
+// 智能助手「小缘」的接口封装。
+// 注意:chat 需要登录(后端 @RequireLogin);recommend 公开,游客也能用。
+
+// 对话:message 必填,conversationId 续聊时带上
+export function agentChat(payload) {
+  return http.post('/agent/chat', payload, { timeout: 60000 })
+}
+
+// 推荐:结构化条件 + 关键词
+export function agentRecommend(payload) {
+  return http.post('/agent/recommend', payload, { timeout: 20000 })
+}

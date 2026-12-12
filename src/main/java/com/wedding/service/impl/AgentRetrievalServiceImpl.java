@@ -26,8 +26,8 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
 
     private final AgentChunkRepository chunkRepository;
 
-    // 同一来源最多取几片:防止一个长服务的 5 段描述把检索结果占满
-    private static final int PER_SOURCE_CAP = 2;
+    // 同一来源最多取 1 片:引用列表里不出现"同一个服务两张卡"
+    private static final int PER_SOURCE_CAP = 1;
 
     @Override
     public List<AgentCitation> search(String query, int limit) {

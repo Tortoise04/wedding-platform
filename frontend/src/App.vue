@@ -1,9 +1,12 @@
 <template>
   <router-view />
+  <!-- 全局「小缘」浮窗:所有页面右下角,登录页不显示 -->
+  <AgentDock />
 </template>
 
 <script setup>
-// 根组件:只挂路由出口,页面由 router 按角色分发到不同布局。
+// 根组件:路由出口 + 全局助手浮窗(按路由自行决定是否显示)。
+import AgentDock from '@/components/AgentDock.vue'
 </script>
 
 <style>
