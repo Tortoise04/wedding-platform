@@ -91,7 +91,15 @@
                 <span class="th-title">{{ c.title }}</span>
               </div>
               <template v-if="lastTrace.memory && lastTrace.memory.length">
-                <div class="trace-sub">注入的跨会话记忆</div>
+                <template v-if="lastTrace.tools && lastTrace.tools.length">
+                <div class="trace-sub">工具调用</div>
+                <div class="tool-row" v-for="(t, i) in lastTrace.tools" :key="i">
+                  <span class="tool-name">{{ t.name }}</span>
+                  <span class="tool-args">{{ t.args }}</span>
+                  <span class="tool-ms">{{ t.ms }}ms</span>
+                </div>
+              </template>
+              <div class="trace-sub">注入的跨会话记忆</div>
                 <p class="trace-profile" v-for="(m, i) in lastTrace.memory" :key="i">{{ m }}</p>
               </template>
               <div class="trace-sub">注入的用户画像</div>
@@ -479,4 +487,9 @@ function goLogin() {
   align-self: flex-start; margin: 4px 0 0; padding: 0; border: 0; background: none;
   color: var(--rose-600); font-size: var(--fs-xs); cursor: pointer; text-decoration: underline dotted;
 }
+
+.tool-row { display: flex; align-items: baseline; gap: 8px; font-size: 11px; padding: 2px 0; }
+.tool-name { color: var(--rose-600); font-weight: 600; }
+.tool-args { color: var(--ink-soft); }
+.tool-ms { margin-left: auto; color: var(--ink-faint); }
 </style>

@@ -79,6 +79,15 @@
                       <el-collapse-item :title="'展开这一轮（回答 / 检索 ' + (t.trace ? (t.trace.chunks || []).length : 0) + ' 条候选 / prompt）'" :name="t.turn.id">
                         <p class="tl-answer">{{ t.turn.answerDigest }}</p>
                         <template v-if="t.trace">
+                          <template v-if="t.trace.tools && t.trace.tools.length">
+                            <div class="sub-title">工具调用（模型自己决定）</div>
+                            <div class="tool-row" v-for="(tc, k) in t.trace.tools" :key="k">
+                              <span class="tool-name">{{ tc.name }}</span>
+                              <span class="tool-args">{{ tc.args }}</span>
+                              <span class="tool-ms">{{ tc.ms }}ms</span>
+                              <span class="tool-digest">{{ tc.digest }}</span>
+                            </div>
+                          </template>
                           <div class="sub-title" v-if="t.trace.memory && t.trace.memory.length">跨会话记忆</div>
                           <p class="tl-text" v-for="(m, k) in t.trace.memory" :key="k">{{ m }}</p>
 
@@ -359,4 +368,10 @@ onMounted(() => {
   .stat-row { grid-template-columns: repeat(2, 1fr); }
   .tl-wrap { grid-template-columns: 1fr; }
 }
+
+.tool-row { display: flex; align-items: baseline; gap: 8px; font-size: 11px; padding: 2px 0; flex-wrap: wrap; }
+.tool-name { color: var(--rose-600); font-weight: 600; }
+.tool-args { color: var(--ink-soft); }
+.tool-ms { color: var(--ink-faint); }
+.tool-digest { color: var(--ink-faint); }
 </style>

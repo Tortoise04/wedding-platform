@@ -18,6 +18,11 @@ import com.wedding.service.AgentRetrievalService;
 import com.wedding.service.AgentMemoryService;
 import com.wedding.service.AgentTraceStore;
 import com.wedding.service.StatsService;
+import com.wedding.service.tool.AgentDataTools;
+import com.wedding.service.tool.ToolRecorder;
+import com.wedding.repository.MerchantRepository;
+import com.wedding.repository.WeddingOrderRepository;
+import com.wedding.entity.Merchant;
 import com.wedding.service.AgentUserProfileService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -52,6 +57,8 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final AgentMemoryService memoryService;
     private final AgentTraceStore traceStore;
     private final StatsService statsService;
+    private final WeddingOrderRepository orderRepository;
+    private final MerchantRepository merchantRepository;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -82,11 +89,13 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     private static final String MERCHANT_VIEW = """
             当前提问者是商家（经营者）。你要帮他从经营角度解决问题：店铺经营、服务上架、档期、评价回复、订单履约。
+问自己店的经营数据时调用 getMyShopStats（period 同上），它只会返回他这家店。
             不要把他当买家推荐下单；涉及他自己店铺的数据，先说明“以商家端页面为准”。
             """;
 
     private static final String ADMIN_VIEW = """
             当前提问者是平台管理员（治理者）。你要帮他看平台数据、梳理争议材料、说明规则口径。
+问数据时先调用 getPlatformStats（可传 period：today / this_week / last_week / this_month / all），按工具返回的真实数字回答，不要编。
             只给分析和草稿，不代替他做裁决、处罚、封禁等写操作；这类动作必须由他在管理端点确认。
             """;
 
@@ -97,6 +106,8 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 AgentMemoryService memoryService,
                                 AgentTraceStore traceStore,
                                 StatsService statsService,
+                                WeddingOrderRepository orderRepository,
+                                MerchantRepository merchantRepository,
                                 ChatClient.Builder chatClientBuilder) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -105,6 +116,8 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.memoryService = memoryService;
         this.traceStore = traceStore;
         this.statsService = statsService;
+        this.orderRepository = orderRepository;
+        this.merchantRepository = merchantRepository;
         this.chatClient = chatClientBuilder.build();
     }
 
@@ -157,10 +170,8 @@ public class AgentChatServiceImpl implements AgentChatService {
 
         // ②b 平台/经营数据:管理员问数据、商家问经营时,直接把统计注入(否则助手只会说"资料里没有")
         long t0d = System.currentTimeMillis();
+        // 数据快照只作降级用（模型调用工具失败时再注入），正常情况下由模型自己调工具
         String dataContext = isDataQuestion(question) ? dataContext(role, userId) : null;
-        if (dataContext != null) {
-            addStep(trace, "平台数据", t0d, "已注入（" + dataContext.split("\n")[0] + "）");
-        }
 
         saveMessage(conversation.getId(), "user", question, null);
 
@@ -195,7 +206,6 @@ public class AgentChatServiceImpl implements AgentChatService {
                     .collect(Collectors.joining("\n"));
         String prompt = "【用户画像】\n" + (personalize ? profile.getText() : "（本次已关闭个性化）")
                 + "\n\n【既往对话摘要】\n" + memoryText
-                + (dataContext == null ? "" : "\n\n【平台数据】\n" + dataContext)
                 + "\n\n【对话历史】\n" + (history.isBlank() ? "（无）" : history)
                 + "\n\n【资料】\n" + context
                 + "\n\n【用户问题】\n" + question;
@@ -207,23 +217,54 @@ public class AgentChatServiceImpl implements AgentChatService {
                 + (personalize ? profile.getText().length() : 0) + " + 记忆 " + memoryText.length()
                 + " + 历史 " + history.length() + " + 资料 " + context.length() + "）");
 
-        // ⑤ 模型:要 usage,所以取 ChatResponse 而不是只要 content
+        // ⑤ 模型:管理员/商家挂只读数据工具,由模型自己决定调不调、传什么时间范围
         long t4 = System.currentTimeMillis();
+        ToolRecorder recorder = new ToolRecorder();
+        List<Object> tools = new ArrayList<>();
+        if ("ADMIN".equals(role) || "MERCHANT".equals(role)) {
+            Long merchantId = "MERCHANT".equals(role)
+                    ? merchantRepository.findByUserId(userId).map(Merchant::getId).orElse(null)
+                    : null;
+            Long merchantUserId = "MERCHANT".equals(role) ? userId : null;
+            tools.add(new AgentDataTools(statsService, orderRepository, recorder, merchantUserId, merchantId));
+        }
         String answer;
         Usage usage = null;
         try {
-            ChatResponse response = chatClient.prompt().system(systemPrompt(role)).user(prompt).call().chatResponse();
+            var spec = chatClient.prompt().system(systemPrompt(role)).user(prompt);
+            if (!tools.isEmpty()) {
+                spec = spec.tools(tools.toArray());
+            }
+            ChatResponse response = spec.call().chatResponse();
             answer = response == null || response.getResult() == null ? null
                     : response.getResult().getOutput().getText();
             usage = response == null || response.getMetadata() == null ? null : response.getMetadata().getUsage();
         } catch (Exception e) {
             log.error("助手调用失败: userId={}, question={}", userId, question, e);
-            // 调试模式下把失败也留在轨迹里,便于判断是超时还是 4xx
-            if (trace != null) {
-                addStep(trace, "模型", t4, "失败：" + e.getClass().getSimpleName() + " - " + rootMessage(e));
-                throw new BusinessException("助手暂时不可用（" + rootMessage(e) + "）");
+            // 降级:数据类问题在"工具不可用"时，退回把快照塞进 prompt 再试一次
+            if (isDataQuestion(question) && dataContext != null) {
+                try {
+                    String fallbackPrompt = prompt + "\n\n【平台数据】\n" + dataContext;
+                    ChatResponse retry = chatClient.prompt().system(systemPrompt(role)).user(fallbackPrompt)
+                            .call().chatResponse();
+                    answer = retry == null || retry.getResult() == null ? null
+                            : retry.getResult().getOutput().getText();
+                    usage = retry == null || retry.getMetadata() == null ? null : retry.getMetadata().getUsage();
+                    addStep(trace, "工具降级", t4, "工具调用失败，改用数据快照注入：" + rootMessage(e));
+                } catch (Exception e2) {
+                    if (trace != null) {
+                        addStep(trace, "模型", t4, "失败：" + e.getClass().getSimpleName() + " - " + rootMessage(e));
+                        throw new BusinessException("助手暂时不可用（" + rootMessage(e) + "）");
+                    }
+                    throw new BusinessException("助手暂时不可用，请稍后再试");
+                }
+            } else {
+                if (trace != null) {
+                    addStep(trace, "模型", t4, "失败：" + e.getClass().getSimpleName() + " - " + rootMessage(e));
+                    throw new BusinessException("助手暂时不可用（" + rootMessage(e) + "）");
+                }
+                throw new BusinessException("助手暂时不可用，请稍后再试");
             }
-            throw new BusinessException("助手暂时不可用，请稍后再试");
         }
         if (answer == null || answer.isBlank()) {
             answer = "我暂时没想到合适的回答，可以换个问法，或者直接咨询商家。";
@@ -231,6 +272,22 @@ public class AgentChatServiceImpl implements AgentChatService {
         answer = answer.trim();
         addStep(trace, "模型", t4, modelName + "，回答 " + answer.length() + " 字"
                 + (usage != null ? "，token " + usage.getTotalTokens() : ""));
+        if (trace != null && !recorder.getCalls().isEmpty()) {
+            trace.setTools(recorder.getCalls().stream().map(c -> {
+                AgentTrace.ToolCall tc = new AgentTrace.ToolCall();
+                tc.setName(c.getName());
+                tc.setArgs(c.getArgs());
+                tc.setDigest(c.getDigest());
+                tc.setMs(c.getMs());
+                tc.setSuccess(c.isSuccess());
+                return tc;
+            }).collect(Collectors.toList()));
+            long toolMs = recorder.getCalls().stream().mapToLong(ToolRecorder.Call::getMs).sum();
+            addStep(trace, "工具调用", t4,
+                    recorder.getCalls().size() + " 次（" + recorder.getCalls().stream()
+                            .map(c -> c.getName() + " " + c.getArgs()).collect(Collectors.joining("、"))
+                            + "），合计 " + toolMs + "ms");
+        }
         if (trace != null && usage != null) {
             trace.setPromptTokens(usage.getPromptTokens());
             trace.setCompletionTokens(usage.getCompletionTokens());

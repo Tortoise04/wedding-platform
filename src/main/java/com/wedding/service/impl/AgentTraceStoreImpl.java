@@ -44,6 +44,22 @@ public class AgentTraceStoreImpl implements AgentTraceStore {
                 log.setModel(trace.getModel());
             }
             toolLogRepository.save(log);
+
+            // AGENTS 2.10:工具调用单独留痕(一条对话一行 + 每次工具一行)
+            if (trace != null && trace.getTools() != null) {
+                for (AgentTrace.ToolCall tc : trace.getTools()) {
+                    AgentToolLog toolLog = new AgentToolLog();
+                    toolLog.setUserId(userId);
+                    toolLog.setConversationId(conversationId);
+                    toolLog.setMessageId(messageId);
+                    toolLog.setToolName(tc.getName());
+                    toolLog.setArgs(tc.getArgs());
+                    toolLog.setResultDigest(tc.getDigest());
+                    toolLog.setSuccess(tc.isSuccess() ? 1 : 0);
+                    toolLog.setLatencyMs((int) Math.min(tc.getMs(), Integer.MAX_VALUE));
+                    toolLogRepository.save(toolLog);
+                }
+            }
         } catch (Exception e) {
             // 留痕失败不能影响对话
             log.warn("轨迹落库失败: messageId={}, {}", messageId, e.getMessage());
