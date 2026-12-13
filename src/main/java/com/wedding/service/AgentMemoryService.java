@@ -16,8 +16,8 @@ public interface AgentMemoryService {
     // 会话消息涨够水位就重算摘要(失败不影响对话)
     void refreshIfNeeded(Long conversationId);
 
-    // 给该用户最多 max 个"过期"会话补摘要(每次对话最多补 1 个,避免拖慢)
-    int refreshStale(Long userId, int max);
+    // 给该用户最多 max 个"过期"会话补摘要(每次对话最多补 1 个,避免拖慢);当前会话不补(它还没结束)
+    int refreshStale(Long userId, Long excludeConversationId, int max);
 
     // 某条会话的摘要原文(调试面板用)
     String summaryOf(Long conversationId);

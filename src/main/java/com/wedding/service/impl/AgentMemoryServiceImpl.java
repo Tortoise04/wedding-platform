@@ -90,11 +90,15 @@ public class AgentMemoryServiceImpl implements AgentMemoryService {
     }
 
     @Override
-    public int refreshStale(Long userId, int max) {
+    public int refreshStale(Long userId, Long excludeConversationId, int max) {
         int done = 0;
         for (AgentConversation c : conversationRepository.findByUserIdOrderByUpdatedAtDesc(userId)) {
             if (done >= max) {
                 break;
+            }
+            // 当前会话不补摘要:它还在进行中,补了也会立刻过期
+            if (excludeConversationId != null && excludeConversationId.equals(c.getId())) {
+                continue;
             }
             int count = messageRepository.findByConversationIdOrderByIdAsc(c.getId()).size();
             if (needRefresh(c, count)) {

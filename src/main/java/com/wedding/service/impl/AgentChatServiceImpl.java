@@ -136,7 +136,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         List<AgentMemoryItem> memories = List.of();
         if (personalize) {
             try {
-                memoryService.refreshStale(userId, 1);
+                memoryService.refreshStale(userId, conversation.getId(), 1);
                 memories = memoryService.recent(userId, conversation.getId(), 3);
             } catch (Exception e) {
                 log.warn("跨会话记忆读取失败: userId={}, {}", userId, e.getMessage());
