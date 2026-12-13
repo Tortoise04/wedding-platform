@@ -173,7 +173,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         // 数据快照只作降级用（模型调用工具失败时再注入），正常情况下由模型自己调工具
         String dataContext = isDataQuestion(question) ? dataContext(role, userId) : null;
 
-        saveMessage(conversation.getId(), "user", question, null);
+        AgentMessage userMessage = saveMessage(conversation.getId(), "user", question, null);
 
         // ③ 检索:取 TRACE_K 个候选,前 CONTEXT_K 个进 prompt
         long t2 = System.currentTimeMillis();
@@ -200,7 +200,8 @@ public class AgentChatServiceImpl implements AgentChatService {
 
         // ④ 组装 prompt:画像(可选) + 历史 + 资料 + 问题
         long t3 = System.currentTimeMillis();
-        String history = recentHistory(conversation.getId(), HISTORY_LIMIT);
+        // 排除刚保存的这条：否则【对话历史】最后一行就是【用户问题】，重复占 token
+        String history = recentHistory(conversation.getId(), HISTORY_LIMIT, userMessage.getId());
         String memoryText = memories.isEmpty() ? "（无）"
                 : memories.stream().map(m -> "《" + m.getTitle() + "》" + m.getSummary())
                     .collect(Collectors.joining("\n"));
@@ -515,8 +516,10 @@ public class AgentChatServiceImpl implements AgentChatService {
         return messageRepository.save(m);
     }
 
-    private String recentHistory(Long conversationId, int limit) {
-        List<AgentMessage> all = messageRepository.findByConversationIdOrderByIdAsc(conversationId);
+    private String recentHistory(Long conversationId, int limit, Long excludeId) {
+        List<AgentMessage> all = messageRepository.findByConversationIdOrderByIdAsc(conversationId).stream()
+                .filter(m -> excludeId == null || !excludeId.equals(m.getId()))
+                .collect(Collectors.toList());
         int from = Math.max(0, all.size() - limit);
         List<AgentMessage> recent = all.subList(from, all.size());
         return recent.stream()
