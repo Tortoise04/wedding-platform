@@ -2,7 +2,9 @@ package com.wedding.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wedding.dto.AgentConsoleConversation;
 import com.wedding.dto.AgentConsoleStats;
+import com.wedding.dto.AgentTimeline;
 import com.wedding.dto.AgentTrace;
 import com.wedding.dto.AgentTurnDetail;
 import com.wedding.dto.AgentTurnItem;
@@ -118,6 +120,68 @@ public class AgentConsoleServiceImpl implements AgentConsoleService {
             }).collect(Collectors.toList()));
         }
         return d;
+    }
+
+    @Override
+    public List<AgentConsoleConversation> conversations(int limit) {
+        Map<Long, User> users = userMap();
+        List<AgentToolLog> logs = toolLogRepository.findAll((root, query, cb) ->
+                cb.equal(root.get("toolName"), TOOL),
+                org.springframework.data.domain.Sort.by(
+                        org.springframework.data.domain.Sort.Order.desc("createdAt"),
+                        org.springframework.data.domain.Sort.Order.desc("id")));
+
+        Map<Long, AgentConsoleConversation> grouped = new LinkedHashMap<>();
+        Map<Long, Long> counts = new HashMap<>();
+        for (AgentToolLog l : logs) {
+            if (l.getConversationId() == null) {
+                continue;
+            }
+            counts.merge(l.getConversationId(), 1L, Long::sum);
+            if (grouped.containsKey(l.getConversationId())) {
+                continue;
+            }
+            AgentConsoleConversation item = new AgentConsoleConversation();
+            item.setId(l.getConversationId());
+            item.setUserId(l.getUserId());
+            User u = users.get(l.getUserId());
+            item.setUsername(u == null ? null : u.getUsername());
+            item.setRole(u == null ? null : u.getRole());
+            item.setLastQuestion(parseQuestion(l.getArgs()));
+            AgentConversation c = conversationRepository.findById(l.getConversationId()).orElse(null);
+            item.setTitle(c == null ? null : c.getTitle());
+            item.setUpdatedAt(c == null ? l.getCreatedAt() : (c.getUpdatedAt() == null ? c.getCreatedAt() : c.getUpdatedAt()));
+            grouped.put(l.getConversationId(), item);
+        }
+        return grouped.values().stream()
+                .peek(item -> item.setTurnCount(counts.getOrDefault(item.getId(), 0L)))
+                .limit(Math.max(1, limit))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public AgentTimeline timeline(Long conversationId) {
+        Map<Long, User> users = userMap();
+        AgentConversation c = conversationRepository.findById(conversationId)
+                .orElseThrow(() -> new com.wedding.exception.BusinessException("会话不存在: " + conversationId));
+
+        AgentTimeline tl = new AgentTimeline();
+        tl.setConversationId(conversationId);
+        tl.setTitle(c.getTitle());
+        User u = users.get(c.getUserId());
+        tl.setUsername(u == null ? null : u.getUsername());
+        tl.setRole(u == null ? null : u.getRole());
+
+        List<AgentTimeline.Turn> turns = new ArrayList<>();
+        for (AgentToolLog l : toolLogRepository
+                .findByConversationIdAndToolNameOrderByCreatedAtAsc(conversationId, TOOL)) {
+            AgentTimeline.Turn t = new AgentTimeline.Turn();
+            t.setTurn(toItem(l, users.get(l.getUserId())));
+            t.setTrace(parseTrace(l.getTraceJson()));
+            turns.add(t);
+        }
+        tl.setTurns(turns);
+        return tl;
     }
 
     @Override

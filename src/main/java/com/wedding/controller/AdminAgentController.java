@@ -2,7 +2,9 @@ package com.wedding.controller;
 
 import com.wedding.annotation.RequireAdmin;
 import com.wedding.common.Result;
+import com.wedding.dto.AgentConsoleConversation;
 import com.wedding.dto.AgentConsoleStats;
+import com.wedding.dto.AgentTimeline;
 import com.wedding.dto.AgentTurnDetail;
 import com.wedding.dto.AgentTurnPage;
 import com.wedding.service.AgentConsoleService;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 
 // 服务员:管理端 · 小缘监控台。
 //
@@ -45,6 +48,20 @@ public class AdminAgentController {
     @GetMapping("/turns/{id}")
     public Result<AgentTurnDetail> detail(@PathVariable Long id) {
         return Result.success(consoleService.detail(id));
+    }
+
+    // 有调用记录的会话列表(轨迹页左栏)
+    @RequireAdmin
+    @GetMapping("/conversations")
+    public Result<List<AgentConsoleConversation>> conversations(@RequestParam(defaultValue = "50") int limit) {
+        return Result.success(consoleService.conversations(limit));
+    }
+
+    // 某会话的完整时间线(轨迹页右栏)
+    @RequireAdmin
+    @GetMapping("/conversations/{id}/timeline")
+    public Result<AgentTimeline> timeline(@PathVariable Long id) {
+        return Result.success(consoleService.timeline(id));
     }
 
     // 最近 N 天统计

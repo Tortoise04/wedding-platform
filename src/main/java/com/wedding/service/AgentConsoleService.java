@@ -1,6 +1,8 @@
 package com.wedding.service;
 
+import com.wedding.dto.AgentConsoleConversation;
 import com.wedding.dto.AgentConsoleStats;
+import com.wedding.dto.AgentTimeline;
 import com.wedding.dto.AgentTurnDetail;
 import com.wedding.dto.AgentTurnPage;
 
@@ -18,4 +20,10 @@ public interface AgentConsoleService {
 
     // 最近 days 天的统计
     AgentConsoleStats stats(int days);
+
+    // 有调用记录的会话列表(轨迹页左栏)
+    java.util.List<AgentConsoleConversation> conversations(int limit);
+
+    // 某会话的完整时间线
+    AgentTimeline timeline(Long conversationId);
 }
