@@ -639,6 +639,8 @@ CREATE TABLE t_agent_tool_log (
     trace_json      LONGTEXT         NULL                         COMMENT '完整执行轨迹（JSON，debug=true 时才有）',
     success         TINYINT      NOT NULL DEFAULT 1               COMMENT '1 成功 / 0 失败',
     latency_ms      INT              NULL                         COMMENT '耗时（毫秒）',
+    total_tokens    INT              NULL                         COMMENT 'token 总量（来自模型 usage，监控台统计用）',
+    model           VARCHAR(50)      NULL                         COMMENT '本次使用的模型',
     created_at      DATETIME     NOT NULL                         COMMENT '创建时间（由应用生成）',
     PRIMARY KEY (id),
     KEY idx_conversation (conversation_id)                        COMMENT '按会话复盘',

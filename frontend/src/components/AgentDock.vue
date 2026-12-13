@@ -1,7 +1,7 @@
 <template>
   <!-- 「小缘」浮窗：右下角一个按钮，点开是对话面板。
        没有登录时只给登录入口（对话接口要登录），不假装能聊。 -->
-  <div v-if="!onLoginPage" class="agent-dock">
+  <div v-if="!hidden" class="agent-dock">
     <transition name="agent-panel">
       <section v-if="open" class="panel" role="dialog" aria-label="小缘婚礼助手">
         <header class="panel-head">
@@ -148,7 +148,8 @@ const traceTotal = computed(() => (lastTrace.value?.steps || []).reduce((a, s) =
 const conversationId = ref(Number(sessionStorage.getItem('agent_conv') || 0) || null)
 
 const loggedIn = computed(() => !!getToken())
-const onLoginPage = computed(() => route.path.startsWith('/login'))
+// 登录页不显示；管理端「小缘监控」是监督页面，浮窗会挡表格，也不显示
+const hidden = computed(() => route.path.startsWith('/login') || route.path === '/admin/agent')
 const role = computed(() => getRole())
 
 const quickQuestions = [

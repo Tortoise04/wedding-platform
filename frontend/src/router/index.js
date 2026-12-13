@@ -70,7 +70,8 @@ const routes = [
       { path: 'penalties', name: 'adminPenalties', component: () => import('@/views/admin/Penalties.vue') },
       { path: 'orders', name: 'adminOrders', component: () => import('@/views/admin/Orders.vue') },
       { path: 'disputes', name: 'adminDisputes', component: () => import('@/views/admin/Disputes.vue') },
-      { path: 'content', name: 'adminContent', component: () => import('@/views/admin/Content.vue') }
+      { path: 'content', name: 'adminContent', component: () => import('@/views/admin/Content.vue') },
+      { path: 'agent', name: 'adminAgent', component: () => import('@/views/admin/AgentConsole.vue') }
     ]
   },
 

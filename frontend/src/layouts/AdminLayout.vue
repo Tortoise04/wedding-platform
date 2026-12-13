@@ -58,6 +58,7 @@ const menus = [
   { path: '/admin/orders', label: '订单监管', icon: 'List' },
   { path: '/admin/disputes', label: '争议仲裁', icon: 'Warning' },
   { path: '/admin/penalties', label: '违规处罚', icon: 'Lock' },
+  { path: '/admin/agent', label: '小缘监控', icon: 'Monitor' },
   { path: '/admin/content', label: '公告资讯', icon: 'Document' }
 ]
 

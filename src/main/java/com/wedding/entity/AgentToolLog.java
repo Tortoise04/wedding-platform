@@ -65,6 +65,15 @@ public class AgentToolLog {
     @Column(name = "latency_ms", columnDefinition = "int")
     private Integer latencyMs;
 
+    // token 总量(模型 usage),监控台统计用
+    @Comment("token 总量")
+    @Column(name = "total_tokens", columnDefinition = "int")
+    private Integer totalTokens;
+
+    @Comment("本次模型")
+    @Column(name = "model", length = 50)
+    private String model;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

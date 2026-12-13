@@ -39,6 +39,10 @@ public class AgentTraceStoreImpl implements AgentTraceStore {
             log.setTraceJson(trace == null ? null : toJson(trace));
             log.setSuccess(success ? 1 : 0);
             log.setLatencyMs((int) Math.min(latencyMs, Integer.MAX_VALUE));
+            if (trace != null) {
+                log.setTotalTokens(trace.getTotalTokens());
+                log.setModel(trace.getModel());
+            }
             toolLogRepository.save(log);
         } catch (Exception e) {
             // 留痕失败不能影响对话

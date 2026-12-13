@@ -2,11 +2,12 @@ package com.wedding.repository;
 
 import com.wedding.entity.AgentToolLog;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Optional;
 
 // 冷库:助手调用审计/轨迹。
-public interface AgentToolLogRepository extends JpaRepository<AgentToolLog, Long> {
+public interface AgentToolLogRepository extends JpaRepository<AgentToolLog, Long>, JpaSpecificationExecutor<AgentToolLog> {
 
     // 按助手消息取轨迹(一条回答一条记录)
     Optional<AgentToolLog> findTopByMessageIdAndToolNameOrderByIdDesc(Long messageId, String toolName);
