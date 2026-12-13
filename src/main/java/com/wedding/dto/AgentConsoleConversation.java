@@ -20,4 +20,8 @@ public class AgentConsoleConversation {
 
     // 最后一次问的问题
     private String lastQuestion;
+
+    // 这个会话里失败的调用次数与最后活跃时间
+    private long failCount;
+    private LocalDateTime lastAt;
 }

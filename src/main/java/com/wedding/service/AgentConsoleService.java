@@ -22,7 +22,9 @@ public interface AgentConsoleService {
     AgentConsoleStats stats(int days);
 
     // 有调用记录的会话列表(轨迹页左栏)
-    java.util.List<AgentConsoleConversation> conversations(int limit);
+    java.util.List<AgentConsoleConversation> conversations(int limit, String keyword, String role,
+                                                             java.time.LocalDate from, java.time.LocalDate to,
+                                                             Boolean failedOnly);
 
     // 某会话的完整时间线
     AgentTimeline timeline(Long conversationId);

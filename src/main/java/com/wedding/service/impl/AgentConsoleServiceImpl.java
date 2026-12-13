@@ -13,6 +13,7 @@ import com.wedding.entity.AgentConversation;
 import com.wedding.entity.AgentMessage;
 import com.wedding.entity.AgentToolLog;
 import com.wedding.entity.User;
+import com.wedding.repository.AgentChunkRepository;
 import com.wedding.repository.AgentConversationRepository;
 import com.wedding.repository.AgentMessageRepository;
 import com.wedding.repository.AgentToolLogRepository;
@@ -46,10 +47,18 @@ public class AgentConsoleServiceImpl implements AgentConsoleService {
     private final AgentToolLogRepository toolLogRepository;
     private final AgentConversationRepository conversationRepository;
     private final AgentMessageRepository messageRepository;
+    private final AgentChunkRepository chunkRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final String TOOL = "chat";
+
+    // 问句里高频但没信息量的 2-gram
+    private static final java.util.Set<String> STOP_WORDS = java.util.Set.of(
+            "怎么", "什么", "如何", "可以", "需要", "我们", "你们", "他们", "这个", "那个",
+            "一下", "谢谢", "你好", "帮我", "想要", "是否", "哪些", "多少", "为什", "么样",
+            "还是", "问题", "我的", "你的", "时候", "现在", "就是", "没有", "有没", "么办",
+            "么处", "处理", "一个", "是不", "不是", "有什", "么推", "推荐");
 
     @Override
     public AgentTurnPage page(int page, int size, String keyword, String role, Boolean success,
@@ -123,40 +132,80 @@ public class AgentConsoleServiceImpl implements AgentConsoleService {
     }
 
     @Override
-    public List<AgentConsoleConversation> conversations(int limit) {
+    public List<AgentConsoleConversation> conversations(int limit, String keyword, String role,
+                                                       LocalDate from, LocalDate to, Boolean failedOnly) {
         Map<Long, User> users = userMap();
         List<AgentToolLog> logs = toolLogRepository.findAll((root, query, cb) ->
-                cb.equal(root.get("toolName"), TOOL),
+                        cb.equal(root.get("toolName"), TOOL),
                 org.springframework.data.domain.Sort.by(
                         org.springframework.data.domain.Sort.Order.desc("createdAt"),
                         org.springframework.data.domain.Sort.Order.desc("id")));
 
         Map<Long, AgentConsoleConversation> grouped = new LinkedHashMap<>();
         Map<Long, Long> counts = new HashMap<>();
+        Map<Long, Long> fails = new HashMap<>();
+        Map<Long, LocalDateTime> lastAt = new HashMap<>();
+
         for (AgentToolLog l : logs) {
             if (l.getConversationId() == null) {
                 continue;
             }
-            counts.merge(l.getConversationId(), 1L, Long::sum);
-            if (grouped.containsKey(l.getConversationId())) {
+            Long cid = l.getConversationId();
+            counts.merge(cid, 1L, Long::sum);
+            if (l.getSuccess() == null || l.getSuccess() != 1) {
+                fails.merge(cid, 1L, Long::sum);
+            }
+            LocalDateTime at = l.getCreatedAt();
+            if (at != null) {
+                lastAt.merge(cid, at, (a, b) -> a.isAfter(b) ? a : b);
+            }
+            if (grouped.containsKey(cid)) {
                 continue;
             }
             AgentConsoleConversation item = new AgentConsoleConversation();
-            item.setId(l.getConversationId());
+            item.setId(cid);
             item.setUserId(l.getUserId());
             User u = users.get(l.getUserId());
             item.setUsername(u == null ? null : u.getUsername());
             item.setRole(u == null ? null : u.getRole());
             item.setLastQuestion(parseQuestion(l.getArgs()));
-            AgentConversation c = conversationRepository.findById(l.getConversationId()).orElse(null);
+            AgentConversation c = conversationRepository.findById(cid).orElse(null);
             item.setTitle(c == null ? null : c.getTitle());
             item.setUpdatedAt(c == null ? l.getCreatedAt() : (c.getUpdatedAt() == null ? c.getCreatedAt() : c.getUpdatedAt()));
-            grouped.put(l.getConversationId(), item);
+            grouped.put(cid, item);
         }
-        return grouped.values().stream()
-                .peek(item -> item.setTurnCount(counts.getOrDefault(item.getId(), 0L)))
-                .limit(Math.max(1, limit))
-                .collect(Collectors.toList());
+
+        String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
+        List<AgentConsoleConversation> out = new ArrayList<>();
+        for (AgentConsoleConversation item : grouped.values()) {
+            item.setTurnCount(counts.getOrDefault(item.getId(), 0L));
+            item.setFailCount(fails.getOrDefault(item.getId(), 0L));
+            item.setLastAt(lastAt.get(item.getId()));
+
+            if (role != null && !role.isBlank() && !role.equals(item.getRole())) {
+                continue;
+            }
+            if (Boolean.TRUE.equals(failedOnly) && item.getFailCount() == 0) {
+                continue;
+            }
+            if (from != null && (item.getLastAt() == null || item.getLastAt().toLocalDate().isBefore(from))) {
+                continue;
+            }
+            if (to != null && (item.getLastAt() == null || item.getLastAt().toLocalDate().isAfter(to))) {
+                continue;
+            }
+            if (kw != null) {
+                String hay = String.join("|",
+                        item.getTitle() == null ? "" : item.getTitle(),
+                        item.getUsername() == null ? "" : item.getUsername(),
+                        item.getLastQuestion() == null ? "" : item.getLastQuestion());
+                if (!hay.contains(kw)) {
+                    continue;
+                }
+            }
+            out.add(item);
+        }
+        return out.stream().limit(Math.max(1, limit)).collect(Collectors.toList());
     }
 
     @Override
@@ -217,6 +266,37 @@ public class AgentConsoleServiceImpl implements AgentConsoleService {
         st.setTotalTokens(tokens);
         st.setTodayCount(today);
         st.setByRole(byRole);
+
+        // 问题热词:只统计"能在知识库片段里找到"的 2-gram —— 这样才是真正的"命中了哪些词",
+        // 也能自动滤掉 "周平 / 台数" 这种跨词的碎片
+        java.util.Set<String> vocab = new java.util.HashSet<>();
+        for (var chunk : chunkRepository.findAll()) {
+            if (chunk.getSnapshotTitle() != null) {
+                vocab.addAll(AgentRetrievalServiceImpl.tokens(chunk.getSnapshotTitle()));
+            }
+            if (chunk.getContent() != null) {
+                vocab.addAll(AgentRetrievalServiceImpl.tokens(chunk.getContent()));
+            }
+        }
+        java.util.Map<String, Long> freq = new HashMap<>();
+        for (AgentToolLog l : logs) {
+            String q = parseQuestion(l.getArgs());
+            if (q == null) {
+                continue;
+            }
+            for (String term : AgentRetrievalServiceImpl.tokens(q)) {
+                if (term.length() < 2 || STOP_WORDS.contains(term) || !vocab.contains(term)) {
+                    continue;
+                }
+                freq.merge(term, 1L, Long::sum);
+            }
+        }
+        st.setTopTerms(freq.entrySet().stream()
+                .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(12)
+                .map(e -> new AgentConsoleStats.TermCount(e.getKey(), e.getValue()))
+                .collect(Collectors.toList()));
+
         return st;
     }
 

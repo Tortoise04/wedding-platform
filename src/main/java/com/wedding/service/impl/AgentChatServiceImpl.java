@@ -17,6 +17,7 @@ import com.wedding.service.AgentChatService;
 import com.wedding.service.AgentRetrievalService;
 import com.wedding.service.AgentMemoryService;
 import com.wedding.service.AgentTraceStore;
+import com.wedding.service.StatsService;
 import com.wedding.service.AgentUserProfileService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -50,14 +51,15 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final AgentUserProfileService profileService;
     private final AgentMemoryService memoryService;
     private final AgentTraceStore traceStore;
+    private final StatsService statsService;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Value("${spring.ai.openai.chat.options.model:deepseek-flash}")
     private String modelName;
 
-    // 进 prompt 的片段数 / 调试时展示的候选数
-    private static final int CONTEXT_K = 8;
+    // 进 prompt 的片段数(4:够回答,又不会把 prompt 灌满) / 调试时展示的候选数
+    private static final int CONTEXT_K = 4;
     private static final int TRACE_K = 20;
     private static final int HISTORY_LIMIT = 6;
 
@@ -94,6 +96,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 AgentUserProfileService profileService,
                                 AgentMemoryService memoryService,
                                 AgentTraceStore traceStore,
+                                StatsService statsService,
                                 ChatClient.Builder chatClientBuilder) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -101,6 +104,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.profileService = profileService;
         this.memoryService = memoryService;
         this.traceStore = traceStore;
+        this.statsService = statsService;
         this.chatClient = chatClientBuilder.build();
     }
 
@@ -151,6 +155,13 @@ public class AgentChatServiceImpl implements AgentChatService {
                     .collect(Collectors.toList()));
         }
 
+        // ②b 平台/经营数据:管理员问数据、商家问经营时,直接把统计注入(否则助手只会说"资料里没有")
+        long t0d = System.currentTimeMillis();
+        String dataContext = isDataQuestion(question) ? dataContext(role, userId) : null;
+        if (dataContext != null) {
+            addStep(trace, "平台数据", t0d, "已注入（" + dataContext.split("\n")[0] + "）");
+        }
+
         saveMessage(conversation.getId(), "user", question, null);
 
         // ③ 检索:取 TRACE_K 个候选,前 CONTEXT_K 个进 prompt
@@ -172,7 +183,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         String context = used.isEmpty()
                 ? "（本次没有检索到相关资料）"
                 : used.stream()
-                    .map(h -> "[" + indexOf(citations, h) + "]（" + typeLabel(h.chunk().getSourceType()) + "）"
+                    .map(h -> "[" + indexOf(citations, h).getIndex() + "]（" + typeLabel(h.chunk().getSourceType()) + "）"
                             + snippet(h.chunk().getContent(), 200))
                     .collect(Collectors.joining("\n"));
 
@@ -184,6 +195,7 @@ public class AgentChatServiceImpl implements AgentChatService {
                     .collect(Collectors.joining("\n"));
         String prompt = "【用户画像】\n" + (personalize ? profile.getText() : "（本次已关闭个性化）")
                 + "\n\n【既往对话摘要】\n" + memoryText
+                + (dataContext == null ? "" : "\n\n【平台数据】\n" + dataContext)
                 + "\n\n【对话历史】\n" + (history.isBlank() ? "（无）" : history)
                 + "\n\n【资料】\n" + context
                 + "\n\n【用户问题】\n" + question;
@@ -253,6 +265,117 @@ public class AgentChatServiceImpl implements AgentChatService {
             default -> USER_VIEW;
         };
         return COMMON + "\n" + view;
+    }
+
+    // 数据类问题才注入统计,避免每句话都塞几百 token
+    private boolean isDataQuestion(String q) {
+        if (q == null) {
+            return false;
+        }
+        return q.matches(".*(数据|统计|看板|报表|订单量|成交额|成交|GMV|营收|收入|商家数|用户数|服务数|趋势|这周|上周|本周|本月|最近几天|多少单).*");
+    }
+
+    // 管理员看平台、商家看自己店;格式化成一屏能读完的文本
+    private String dataContext(String role, Long userId) {
+        try {
+            if ("ADMIN".equals(role)) {
+                return formatPlatform(statsService.platformStats());
+            }
+            if ("MERCHANT".equals(role)) {
+                return formatMerchant(statsService.merchantStats(userId));
+            }
+        } catch (Exception e) {
+            log.warn("统计注入失败: role={}, userId={}, {}", role, userId, e.getMessage());
+        }
+        return null;
+    }
+
+    private String formatPlatform(java.util.Map<String, Object> st) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("用户 ").append(st.get("userCount"))
+                .append(" · 商家 ").append(st.get("merchantCount"))
+                .append("（待审 ").append(st.get("pendingMerchantCount")).append("）")
+                .append(" · 服务 ").append(st.get("serviceCount"))
+                .append(" · 订单 ").append(st.get("orderCount"))
+                .append(" · 成交额 ¥").append(st.get("totalAmount"));
+        Object dist = st.get("orderStatusDistribution");
+        if (dist instanceof java.util.Map<?, ?> m) {
+            sb.append("\n订单状态：");
+            m.forEach((k, v) -> sb.append(statusText(String.valueOf(k))).append(" ").append(v).append(" / "));
+        }
+        Object topS = st.get("topServices");
+        if (topS instanceof java.util.List<?> list && !list.isEmpty()) {
+            sb.append("\n热门服务：");
+            list.stream().limit(3).forEach(o -> {
+                java.util.Map<?, ?> mm = toMap(o);
+                sb.append(field(o, "name")).append("（").append(field(o, "salesCount")).append("）· ");
+            });
+        }
+        Object topM = st.get("topMerchants");
+        if (topM instanceof java.util.List<?> list && !list.isEmpty()) {
+            sb.append("\n热门商家：");
+            list.stream().limit(3).forEach(o -> {
+                java.util.Map<?, ?> mm = toMap(o);
+                sb.append(field(o, "shopName")).append("（").append(field(o, "orderCount")).append(" 单）· ");
+            });
+        }
+        return sb.toString();
+    }
+
+    private java.util.Map<?, ?> toMap(Object o) {
+        if (o instanceof java.util.Map<?, ?> m) {
+            return m;
+        }
+        try {
+            return objectMapper.convertValue(o, java.util.Map.class);
+        } catch (Exception e) {
+            return java.util.Map.of();
+        }
+    }
+
+    // 从实体、Map 或 DTO 里取字段：Map 直接取，其余走 getter，最后兜底 JsonNode
+    private String field(Object o, String key) {
+        if (o == null) {
+            return "—";
+        }
+        if (o instanceof java.util.Map<?, ?> m) {
+            Object v = m.get(key);
+            return v == null ? "—" : String.valueOf(v);
+        }
+        try {
+            String getter = "get" + Character.toUpperCase(key.charAt(0)) + key.substring(1);
+            Object v = o.getClass().getMethod(getter).invoke(o);
+            return v == null ? "—" : String.valueOf(v);
+        } catch (Exception ignored) {
+            // 没有 getter 再试 Jackson
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode n = objectMapper.valueToTree(o);
+            com.fasterxml.jackson.databind.JsonNode v = n.get(key);
+            return v == null || v.isNull() ? "—" : v.asText();
+        } catch (Exception e) {
+            return "—";
+        }
+    }
+
+    private String formatMerchant(java.util.Map<String, Object> st) {
+        return "本店服务 " + st.get("serviceCount") + "（在架 " + st.get("onShelfCount") + "）"
+                + " · 浏览量 " + st.get("viewCount")
+                + " · 订单 " + st.get("orderCount") + "（待接 " + st.get("pendingOrderCount")
+                + " / 完成 " + st.get("completedOrderCount") + "）"
+                + " · 成交额 ¥" + st.get("totalAmount")
+                + " · 评价 " + st.get("evaluationCount") + "（均分 " + st.get("averageScore") + "）";
+    }
+
+    private String statusText(String s) {
+        return switch (s) {
+            case "PENDING" -> "待审核";
+            case "CONFIRMED" -> "已确认";
+            case "IN_PROGRESS" -> "履约中";
+            case "COMPLETED" -> "已完成";
+            case "CANCELLED" -> "已取消";
+            default -> s;
+        };
     }
 
     private String rootMessage(Throwable e) {

@@ -53,8 +53,13 @@ public class AdminAgentController {
     // 有调用记录的会话列表(轨迹页左栏)
     @RequireAdmin
     @GetMapping("/conversations")
-    public Result<List<AgentConsoleConversation>> conversations(@RequestParam(defaultValue = "50") int limit) {
-        return Result.success(consoleService.conversations(limit));
+    public Result<List<AgentConsoleConversation>> conversations(@RequestParam(defaultValue = "50") int limit,
+                                                               @RequestParam(required = false) String keyword,
+                                                               @RequestParam(required = false) String role,
+                                                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                                               @RequestParam(required = false) Boolean failedOnly) {
+        return Result.success(consoleService.conversations(limit, keyword, role, from, to, failedOnly));
     }
 
     // 某会话的完整时间线(轨迹页右栏)

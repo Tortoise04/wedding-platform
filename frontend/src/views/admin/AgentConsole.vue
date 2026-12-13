@@ -1,108 +1,39 @@
 <template>
   <div class="adm-page">
     <el-tabs v-model="tab" class="console-tabs">
-      <!-- ================= 对话列表 ================= -->
-      <el-tab-pane label="对话" name="turns">
-        <div class="adm-head">
-          <p class="adm-sub">
-            共 <em>{{ total }}</em> 次调用 · 最近 {{ days }} 天 · 今日 {{ stats.todayCount || 0 }} 次
-          </p>
-          <div class="adm-actions">
-            <el-input v-model="filters.keyword" size="small" placeholder="搜问题关键字" clearable
-                      style="width: 170px" @keyup.enter="reload" @clear="reload" />
-            <el-select v-model="filters.role" size="small" placeholder="角色" clearable style="width: 100px" @change="reload">
-              <el-option label="用户" value="USER" />
-              <el-option label="商家" value="MERCHANT" />
-              <el-option label="管理员" value="ADMIN" />
-            </el-select>
-            <el-select v-model="filters.success" size="small" placeholder="结果" clearable style="width: 96px" @change="reload">
-              <el-option label="成功" :value="true" />
-              <el-option label="失败" :value="false" />
-            </el-select>
-            <el-date-picker v-model="filters.range" size="small" type="daterange" value-format="YYYY-MM-DD"
-                            start-placeholder="开始" end-placeholder="结束" style="width: 210px" @change="reload" />
-            <el-button size="small" @click="reload">查询</el-button>
-          </div>
-        </div>
-
-        <section class="adm-panel">
-          <div v-if="loading && !list.length" class="adm-skel"><i></i><i></i><i></i><i></i></div>
-
-          <div v-else-if="error" class="adm-state">
-            <span class="adm-state-ico">!</span>
-            <p class="adm-state-title">调用记录没能加载</p>
-            <p class="adm-state-desc">{{ error }}</p>
-            <el-button size="small" @click="load">重新加载</el-button>
-          </div>
-
-          <div v-else-if="!list.length" class="adm-state">
-            <span class="adm-state-ico">◇</span>
-            <p class="adm-state-title">还没有调用记录</p>
-            <p class="adm-state-desc">小缘被使用后，这里会出现每一次问答的耗时、token 与轨迹。</p>
-          </div>
-
-          <template v-else>
-            <el-table v-loading="loading" :data="list">
-              <el-table-column label="时间" width="155">
-                <template #default="s"><span class="adm-mono">{{ fmt(s.row.createdAt) }}</span></template>
-              </el-table-column>
-              <el-table-column label="谁在问" width="150">
-                <template #default="s">
-                  <span class="role-dot" :class="'r-' + (s.row.role || 'UNKNOWN')"></span>
-                  {{ s.row.username || ('#' + s.row.userId) }}
-                  <span class="adm-tag">{{ roleText(s.row.role) }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column label="问题" min-width="260">
-                <template #default="s"><div class="adm-two-line">{{ s.row.question || '（空）' }}</div></template>
-              </el-table-column>
-              <el-table-column label="耗时" width="86" align="right">
-                <template #default="s"><span class="adm-mono">{{ s.row.latencyMs }}ms</span></template>
-              </el-table-column>
-              <el-table-column label="token" width="86" align="right">
-                <template #default="s"><span class="adm-mono">{{ s.row.totalTokens || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column label="结果" width="76">
-                <template #default="s">
-                  <span class="ok-dot" :class="{ bad: !s.row.success }"></span>{{ s.row.success ? '成功' : '失败' }}
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="120" fixed="right">
-                <template #default="s">
-                  <el-button link type="primary" size="small" @click="openDetail(s.row.id)">详情</el-button>
-                  <el-button v-if="s.row.conversationId" link size="small"
-                             @click="openTimeline(s.row.conversationId)">时间线</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-
-            <div class="pager">
-              <el-pagination background layout="prev, pager, next, total" :total="total"
-                             :page-size="size" :current-page="page + 1" @current-change="onPage" />
-            </div>
-          </template>
-        </section>
-      </el-tab-pane>
-
-      <!-- ================= 轨迹（时间线） ================= -->
-      <el-tab-pane label="轨迹" name="timeline">
+      <!-- ================= 会话（列表 + 时间线） ================= -->
+      <el-tab-pane label="会话" name="sessions">
         <div class="tl-wrap">
-          <!-- 左：会话 -->
+          <!-- 左：会话列表（带筛选） -->
           <aside class="tl-side">
             <div class="tl-side-head">
-              <el-input v-model="convKeyword" size="small" placeholder="搜会话 / 用户" clearable />
+              <el-input v-model="filters.keyword" size="small" placeholder="搜标题 / 用户 / 问题" clearable
+                        @keyup.enter="loadConversations" @clear="loadConversations" />
+              <div class="tl-side-filters">
+                <el-select v-model="filters.role" size="small" placeholder="角色" clearable @change="loadConversations">
+                  <el-option label="用户" value="USER" />
+                  <el-option label="商家" value="MERCHANT" />
+                  <el-option label="管理员" value="ADMIN" />
+                </el-select>
+                <el-date-picker v-model="filters.range" size="small" type="daterange" value-format="YYYY-MM-DD"
+                                start-placeholder="开始" end-placeholder="结束" style="width: 100%"
+                                @change="loadConversations" />
+              </div>
+              <el-checkbox v-model="filters.failedOnly" size="small" @change="loadConversations">只看有失败的会话</el-checkbox>
             </div>
-            <div class="tl-conv" v-for="c in filteredConvs" :key="c.id"
-                 :class="{ on: c.id === currentConv }" @click="openTimeline(c.id)">
+
+            <div class="tl-conv" v-for="c in conversations" :key="c.id"
+                 :class="{ on: c.id === currentConv }" @click="openConv(c.id)">
               <div class="tc-top">
                 <span class="role-dot" :class="'r-' + (c.role || 'UNKNOWN')"></span>
                 <span class="tc-title">{{ c.title || '未命名会话' }}</span>
+                <span v-if="c.failCount" class="tc-fail">{{ c.failCount }} 失败</span>
               </div>
               <div class="tc-meta">
-                {{ c.username || ('#' + c.userId) }} · {{ c.turnCount }} 次 · {{ fmt(c.updatedAt) }}
+                {{ c.username || ('#' + c.userId) }} · {{ c.turnCount }} 次 · {{ fmt(c.lastAt || c.updatedAt) }}
               </div>
             </div>
-            <p v-if="!filteredConvs.length" class="tl-empty">没有匹配的会话</p>
+            <p v-if="!conversations.length" class="tl-empty">没有匹配的会话</p>
           </aside>
 
           <!-- 右：时间线 -->
@@ -114,10 +45,9 @@
                 <h3>{{ timeline.title || '未命名会话' }}</h3>
                 <p class="tl-head-meta">
                   {{ timeline.username }} · {{ roleText(timeline.role) }} · 共 {{ timeline.turns.length }} 次调用
-                  <span v-if="slowOnly"> · 只看 &gt;{{ slowMs }}ms</span>
                 </p>
                 <div class="tl-filters">
-                  <el-checkbox v-model="slowOnly" size="small">只看慢调用</el-checkbox>
+                  <el-checkbox v-model="slowOnly" size="small">只看慢调用（&gt;{{ slowMs }}ms）</el-checkbox>
                   <el-checkbox v-model="failOnly" size="small">只看失败</el-checkbox>
                   <span class="tl-hint">点每一轮展开检索与 prompt</span>
                 </div>
@@ -137,7 +67,6 @@
                       <span class="tl-latency">{{ t.turn.latencyMs }}ms</span>
                       <span class="tl-token">{{ t.turn.totalTokens || '—' }} tok</span>
                     </div>
-                    <!-- 耗时条：相对本会话最慢一次 -->
                     <div class="tl-bar"><i :style="{ width: barWidth(t.turn.latencyMs) }"></i></div>
 
                     <div class="tl-steps" v-if="t.trace && t.trace.steps">
@@ -156,10 +85,13 @@
                           <div class="sub-title">用户画像</div>
                           <p class="tl-text">{{ t.trace.userProfile || '（无）' }}</p>
 
-                          <div class="sub-title">检索候选</div>
+                          <div class="sub-title">检索候选（加粗为进 prompt 的）</div>
                           <el-table :data="t.trace.chunks" size="small" max-height="220">
                             <el-table-column label="#" width="56">
-                              <template #default="s">{{ s.row.used ? '[' + s.row.index + ']' : '候选' }}</template>
+                              <template #default="s">
+                                <b v-if="s.row.used" class="used">[{{ s.row.index }}]</b>
+                                <span v-else class="cand">候选</span>
+                              </template>
                             </el-table-column>
                             <el-table-column label="来源" width="140">
                               <template #default="s">{{ s.row.sourceType }}#{{ s.row.sourceId }}</template>
@@ -195,7 +127,17 @@
         </div>
 
         <section class="adm-panel stat-panel">
-          <h3 class="stat-title">角色分布 · 最近 {{ days }} 天</h3>
+          <h3 class="stat-title">问题热词 · 最近 {{ days }} 天</h3>
+          <div class="term-cloud">
+            <span class="term" v-for="t in stats.topTerms || []" :key="t.term"
+                  :style="{ fontSize: termSize(t.count) }">
+              {{ t.term }}<i>{{ t.count }}</i>
+            </span>
+            <p v-if="!stats.topTerms || !stats.topTerms.length" class="tl-empty">暂无数据</p>
+          </div>
+          <p class="stat-note">热词从用户的提问里按 2-gram 切分统计，已过滤“怎么/什么/一下”等停用词；它反映“大家在问什么”。</p>
+
+          <h3 class="stat-title" style="margin-top: 22px">角色分布</h3>
           <div class="role-bars">
             <div class="role-bar" v-for="(n, r) in stats.byRole" :key="r">
               <span class="rb-name">{{ roleText(r) }}</span>
@@ -204,91 +146,22 @@
             </div>
             <p v-if="!stats.byRole || !Object.keys(stats.byRole).length" class="tl-empty">暂无数据</p>
           </div>
-          <p class="stat-note">统计只覆盖「最近 {{ days }} 天」的调用；token 取自模型返回的 usage，历史数据可能为空。</p>
         </section>
       </el-tab-pane>
     </el-tabs>
-
-    <!-- 详情抽屉（保留：单条调用的完整字段） -->
-    <el-drawer v-model="drawer" title="小缘 · 一次调用的全貌" size="720px" @closed="detail = null">
-      <div v-if="detail" class="detail">
-        <section class="d-head">
-          <p class="d-q">{{ detail.turn.question || '（空问题）' }}</p>
-          <div class="d-meta">
-            <span>{{ detail.turn.username }} · {{ roleText(detail.turn.role) }}</span>
-            <span>{{ fmt(detail.turn.createdAt) }}</span>
-            <span>耗时 {{ detail.turn.latencyMs }}ms</span>
-            <span>token {{ detail.turn.totalTokens || '—' }}</span>
-            <span>{{ detail.turn.model || '—' }}</span>
-            <span :class="detail.turn.success ? 'ok' : 'bad'">{{ detail.turn.success ? '成功' : '失败' }}</span>
-          </div>
-          <p class="d-answer">{{ detail.turn.answerDigest }}</p>
-        </section>
-
-        <template v-if="detail.trace">
-          <section class="d-block">
-            <h3>执行步骤</h3>
-            <div class="step" v-for="s in detail.trace.steps" :key="s.name">
-              <span class="s-name">{{ s.name }}</span>
-              <span class="s-ms">{{ s.ms }}ms</span>
-              <span class="s-detail">{{ s.detail }}</span>
-            </div>
-          </section>
-
-          <section class="d-block" v-if="detail.trace.memory && detail.trace.memory.length">
-            <h3>注入的跨会话记忆</h3>
-            <p class="d-text" v-for="(m, i) in detail.trace.memory" :key="i">{{ m }}</p>
-          </section>
-
-          <section class="d-block">
-            <h3>注入的用户画像</h3>
-            <p class="d-text">{{ detail.trace.userProfile || '（无）' }}</p>
-          </section>
-
-          <section class="d-block" v-if="detail.trace.prompt">
-            <h3>拼好的 prompt（{{ detail.trace.promptChars }} 字）</h3>
-            <pre class="d-prompt">{{ detail.trace.prompt }}</pre>
-          </section>
-        </template>
-
-        <section class="d-block" v-else>
-          <h3>轨迹</h3>
-          <p class="d-text">这次调用没有留轨迹（当时未开启 debug）。</p>
-        </section>
-
-        <section class="d-block" v-if="detail.context && detail.context.length">
-          <h3>会话上下文（最近 {{ detail.context.length }} 条）</h3>
-          <p class="d-msg" v-for="(m, i) in detail.context" :key="i" :class="m.role">
-            <b>{{ m.role === 'user' ? '用户' : '小缘' }}</b>：{{ m.content }}
-          </p>
-        </section>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { getAgentStats, getTimeline, getTurn, listAgentConversations, listTurns } from '@/api/adminAgent'
+import { getAgentStats, getTimeline, listAgentConversations } from '@/api/adminAgent'
 
-const tab = ref('turns')
-const loading = ref(false)
-const error = ref('')
-const list = ref([])
-const total = ref(0)
-const page = ref(0)
-const size = ref(20)
+const tab = ref('sessions')
 const days = 7
-
 const stats = ref({})
-const drawer = ref(false)
-const detail = ref(null)
 
-const filters = reactive({ keyword: '', role: '', success: '', range: [] })
-
-// 轨迹页
 const conversations = ref([])
-const convKeyword = ref('')
+const filters = reactive({ keyword: '', role: '', range: [], failedOnly: false })
 const currentConv = ref(null)
 const timeline = ref(null)
 const slowOnly = ref(false)
@@ -301,14 +174,6 @@ const cards = computed(() => [
   { label: '平均耗时', value: (stats.value.avgLatencyMs ?? 0) + 'ms', hint: '检索 + 模型' },
   { label: 'token 合计', value: stats.value.totalTokens ?? 0, hint: '按模型 usage 累计' }
 ])
-
-const filteredConvs = computed(() => {
-  const kw = convKeyword.value.trim()
-  if (!kw) return conversations.value
-  return conversations.value.filter(c =>
-    (c.title || '').includes(kw) || (c.username || '').includes(kw) || String(c.userId).includes(kw)
-  )
-})
 
 const visibleTurns = computed(() => {
   const turns = timeline.value?.turns || []
@@ -324,13 +189,17 @@ const maxLatency = computed(() =>
 )
 
 function barWidth(ms) {
-  const pct = Math.max(4, Math.round(((ms || 0) / maxLatency.value) * 100))
-  return pct + '%'
+  return Math.max(4, Math.round(((ms || 0) / maxLatency.value) * 100)) + '%'
 }
 
 function roleWidth(n) {
   const max = Math.max(1, ...Object.values(stats.value.byRole || {}))
   return Math.max(4, Math.round((n / max) * 100)) + '%'
+}
+
+function termSize(n) {
+  const max = Math.max(1, ...(stats.value.topTerms || []).map(t => t.count))
+  return (12 + Math.round((n / max) * 8)) + 'px'
 }
 
 function roleText(role) {
@@ -342,32 +211,29 @@ function fmt(t) {
   return String(t).replace('T', ' ').slice(0, 19)
 }
 
-// 时间线里时间只显示时分，避免每行都占两行
 function fmtTime(t) {
   if (!t) return ''
   const s = String(t).replace('T', ' ')
   return s.length >= 16 ? s.slice(11, 16) : s
 }
 
-async function load() {
-  loading.value = true
-  error.value = ''
+async function loadConversations() {
   try {
-    const data = await listTurns({
-      page: page.value,
-      size: size.value,
+    conversations.value = await listAgentConversations({
+      limit: 50,
       keyword: filters.keyword || undefined,
       role: filters.role || undefined,
-      success: filters.success === '' ? undefined : filters.success,
       from: filters.range?.[0] || undefined,
-      to: filters.range?.[1] || undefined
+      to: filters.range?.[1] || undefined,
+      failedOnly: filters.failedOnly || undefined
     })
-    list.value = data.list || []
-    total.value = data.total || 0
+    // 当前选中的会话被筛掉时，清空右栏
+    if (currentConv.value && !conversations.value.some(c => c.id === currentConv.value)) {
+      currentConv.value = null
+      timeline.value = null
+    }
   } catch (e) {
-    error.value = e?.message || '加载失败'
-  } finally {
-    loading.value = false
+    conversations.value = []
   }
 }
 
@@ -377,41 +243,6 @@ async function loadStats() {
   } catch (e) {
     stats.value = {}
   }
-}
-
-async function loadConversations() {
-  try {
-    conversations.value = await listAgentConversations(50)
-  } catch (e) {
-    conversations.value = []
-  }
-}
-
-function reload() {
-  page.value = 0
-  load()
-  loadStats()
-}
-
-function onPage(p) {
-  page.value = p - 1
-  load()
-}
-
-async function openDetail(id) {
-  drawer.value = true
-  detail.value = null
-  try {
-    detail.value = await getTurn(id)
-  } catch (e) {
-    detail.value = null
-  }
-}
-
-// 从列表点「时间线」：切到轨迹页并选中该会话
-async function openTimeline(conversationId) {
-  tab.value = 'timeline'
-  await openConv(conversationId)
 }
 
 async function openConv(id) {
@@ -425,9 +256,8 @@ async function openConv(id) {
 }
 
 onMounted(() => {
-  load()
-  loadStats()
   loadConversations()
+  loadStats()
 })
 </script>
 
@@ -445,34 +275,41 @@ onMounted(() => {
 .stat-hint { font-size: var(--fs-xs); color: var(--ink-faint); }
 .stat-panel { padding: 18px 20px; }
 .stat-title { margin: 0 0 14px; font-size: var(--fs-sm); color: var(--ink); }
+.term-cloud { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.term {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 4px 12px; border-radius: var(--radius-pill);
+  background: var(--rose-50); color: var(--rose-600); border: 1px solid var(--rose-100);
+}
+.term i { font-style: normal; font-size: 11px; color: var(--ink-faint); }
+.stat-note { margin: 14px 0 0; font-size: var(--fs-xs); color: var(--ink-faint); }
+
 .role-bar { display: grid; grid-template-columns: 70px 1fr 80px; gap: 12px; align-items: center; margin-bottom: 10px; }
 .rb-name { font-size: var(--fs-xs); color: var(--ink-soft); }
 .rb-track { height: 10px; background: var(--bg-deep); border-radius: var(--radius-pill); overflow: hidden; }
 .rb-track i { display: block; height: 100%; background: linear-gradient(90deg, var(--rose-300), var(--rose-500)); border-radius: var(--radius-pill); }
 .rb-num { font-size: var(--fs-xs); color: var(--ink-faint); text-align: right; }
-.stat-note { margin: 14px 0 0; font-size: var(--fs-xs); color: var(--ink-faint); }
 
-/* ===== 对话表 ===== */
+/* ===== 轨迹 ===== */
 .role-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--ink-faint); }
 .role-dot.r-USER { background: #6aa9d8; }
 .role-dot.r-MERCHANT { background: #c99a3f; }
 .role-dot.r-ADMIN { background: var(--rose-500); }
-.ok-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #4caf7d; }
-.ok-dot.bad { background: #d9534f; }
-.pager { display: flex; justify-content: flex-end; padding: 14px 4px 4px; }
 
-/* ===== 轨迹页 ===== */
-.tl-wrap { display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start; }
+.tl-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
 .tl-side {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 12px; max-height: 640px; overflow: auto;
+  padding: 12px; max-height: 660px; overflow: auto;
 }
-.tl-side-head { margin-bottom: 10px; }
+.tl-side-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.tl-side-filters { display: flex; gap: 6px; }
+.tl-side-filters .el-select { width: 90px; flex: none; }
 .tl-conv { padding: 9px 10px; border-radius: var(--radius-sm); cursor: pointer; border: 1px solid transparent; }
 .tl-conv:hover { background: var(--bg); }
 .tl-conv.on { background: var(--rose-50); border-color: var(--rose-200); }
 .tc-top { display: flex; align-items: center; gap: 6px; }
 .tc-title { font-size: var(--fs-sm); color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-fail { margin-left: auto; flex: none; font-size: 10px; color: #c53030; background: #fdecec; border-radius: var(--radius-pill); padding: 1px 6px; }
 .tc-meta { font-size: var(--fs-xs); color: var(--ink-faint); margin-top: 2px; }
 
 .tl-main { min-width: 0; }
@@ -515,28 +352,8 @@ onMounted(() => {
   max-height: 220px; overflow: auto; margin: 0; padding: 10px; background: var(--bg-deep);
   border-radius: var(--radius-sm); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
-
-/* ===== 详情抽屉 ===== */
-.detail { display: flex; flex-direction: column; gap: 18px; }
-.d-head { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-.d-q { margin: 0 0 8px; font-size: var(--fs-lg); color: var(--ink); font-weight: 600; }
-.d-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: var(--fs-xs); color: var(--ink-faint); }
-.d-meta .ok { color: #2f855a; }
-.d-meta .bad { color: #c53030; }
-.d-answer { margin: 10px 0 0; font-size: var(--fs-sm); color: var(--ink-soft); line-height: var(--lh-body); white-space: pre-wrap; }
-.d-block h3 { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--ink); }
-.step { display: grid; grid-template-columns: 90px 64px 1fr; gap: 8px; font-size: var(--fs-xs); padding: 5px 0; border-bottom: 1px dotted var(--border); }
-.s-name { color: var(--ink); font-weight: 600; }
-.s-ms { color: var(--rose-600); text-align: right; }
-.s-detail { color: var(--ink-soft); }
-.d-text { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--ink-soft); line-height: var(--lh-body); }
-.d-prompt {
-  max-height: 260px; overflow: auto; margin: 0; padding: 10px; background: var(--bg-deep);
-  border-radius: var(--radius-sm); font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
-}
-.d-msg { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--ink-soft); line-height: var(--lh-body); }
-.d-msg.user b { color: #2b6cb0; }
-.d-msg.assistant b { color: var(--rose-600); }
+.used { color: var(--rose-600); }
+.cand { color: var(--ink-faint); }
 
 @media (max-width: 1100px) {
   .stat-row { grid-template-columns: repeat(2, 1fr); }
