@@ -56,7 +56,7 @@ public class AgentPlanServiceImpl implements AgentPlanService {
     private static final List<String> ASK_ORDER = List.of("city", "date", "budget", "guestCount");
     private static final Map<String, String> ASK_TEXT = Map.of(
             "city", "婚礼打算在哪座城市办？",
-            "date", "婚期定了吗？（例如 2027-05-20，没定也可以说个大概月份）",
+            "date", "婚期定了吗？（例如 2027-05-20；只知道月份也行，比如 明年五月）",
             "budget", "整场预算大概多少？（例如 5 万、80000）",
             "guestCount", "大概请多少人？（说桌数也可以，一桌按 10 人算）");
 
@@ -98,6 +98,8 @@ public class AgentPlanServiceImpl implements AgentPlanService {
         AgentPlanSlots slots = extract(message, old);
         // 模型的 JSON 可能漏,用正则再兜一层(预算/人数/日期/城市)
         regexFill(message, slots);
+        fuzzyDate(message, slots);
+        fixPastDate(slots);
         // 预算下限:小于 5000 基本是误抽(常见是年份),不认
         if (slots.getBudget() != null && slots.getBudget().compareTo(new BigDecimal("5000")) < 0) {
             slots.setBudget(old.getBudget());
@@ -197,6 +199,10 @@ public class AgentPlanServiceImpl implements AgentPlanService {
             if (s.getStyle() == null) {
                 s.setStyle(old.getStyle());
             }
+            // 婚期没变时，把“只到月份”的标记一起带过来
+            if (s.getWeddingDate() != null && s.getWeddingDate().equals(old.getWeddingDate())) {
+                s.setDateFuzzy(old.getDateFuzzy());
+            }
             return s;
         } catch (Exception e) {
             log.warn("槽位抽取失败,改用正则: {}", e.getMessage());
@@ -246,6 +252,108 @@ public class AgentPlanServiceImpl implements AgentPlanService {
                 }
             }
         }
+    }
+
+    // 婚期不能是过去：同一年内说过日期就顺延到明年；明显是往年的则清空重问
+    private void fixPastDate(AgentPlanSlots s) {
+        String d = s.getWeddingDate();
+        if (d == null || d.isBlank()) {
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        try {
+            if (d.length() == 10) {
+                LocalDate date = LocalDate.parse(d);
+                if (date.isBefore(today)) {
+                    if (date.getYear() == today.getYear()) {
+                        s.setWeddingDate(date.plusYears(1).format(DateTimeFormatter.ISO_LOCAL_DATE));
+                    } else if (date.getYear() < today.getYear()) {
+                        s.setWeddingDate(null);
+                        s.setDateFuzzy(null);
+                    }
+                }
+            } else if (d.length() == 7) {
+                java.time.YearMonth ym = java.time.YearMonth.parse(d);
+                if (ym.isBefore(java.time.YearMonth.from(today))) {
+                    s.setWeddingDate(ym.plusYears(1).format(DateTimeFormatter.ofPattern("yyyy-MM")));
+                }
+            }
+        } catch (Exception ignored) {
+            // 解析不了就保持原样，后面追问
+        }
+    }
+
+    // 模糊婚期：只到月份也能出方案(标“具体日待定”)，不再死追问
+    // 支持：明年五月 / 2027年5月 / 5月20日（无年份）/ 五月二十日
+    private void fuzzyDate(String message, AgentPlanSlots s) {
+        if (s.getWeddingDate() != null && !s.getWeddingDate().isBlank()) {
+            return;
+        }
+        LocalDate today = LocalDate.now();
+        // 明年五月 / 后年 10 月
+        Matcher m = Pattern.compile("(明年|今年|后年)\\s*([0-9一二三四五六七八九十]{1,3})\\s*月").matcher(message);
+        if (m.find()) {
+            int offset = "明年".equals(m.group(1)) ? 1 : ("后年".equals(m.group(1)) ? 2 : 0);
+            int month = cn(m.group(2));
+            if (month >= 1 && month <= 12) {
+                s.setWeddingDate(String.format("%d-%02d", today.getYear() + offset, month));
+                s.setDateFuzzy(true);
+                return;
+            }
+        }
+        // 2027 年 5 月（没有日）
+        m = Pattern.compile("(20\\d{2})\\s*[-年/]\\s*([0-9一二三四五六七八九十]{1,3})\\s*月?").matcher(message);
+        if (m.find()) {
+            int month = cn(m.group(2));
+            if (month >= 1 && month <= 12) {
+                s.setWeddingDate(String.format("%s-%02d", m.group(1), month));
+                s.setDateFuzzy(true);
+                return;
+            }
+        }
+        // 5 月 20 日 / 五月二十日（没写年份，取最近的未来一次）
+        m = Pattern.compile("([0-9一二三四五六七八九十]{1,3})\\s*月\\s*([0-9一二三四五六七八九十]{1,3})\\s*[日号]").matcher(message);
+        if (m.find()) {
+            int month = cn(m.group(1));
+            int day = cn(m.group(2));
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                LocalDate d;
+                try {
+                    d = LocalDate.of(today.getYear(), month, day);
+                } catch (Exception e) {
+                    return;
+                }
+                if (d.isBefore(today)) {
+                    d = d.plusYears(1);
+                }
+                s.setWeddingDate(d.format(DateTimeFormatter.ISO_LOCAL_DATE));
+                s.setDateFuzzy(false);
+            }
+        }
+    }
+
+    // 阿拉伯数字或中文数字 → 整数（只处理 1~31，够月份/日期用）
+    private int cn(String t) {
+        if (t == null || t.isBlank()) {
+            return -1;
+        }
+        if (t.matches("\\d+")) {
+            return Integer.parseInt(t);
+        }
+        String digits = "零一二三四五六七八九";
+        if ("十".equals(t)) {
+            return 10;
+        }
+        if (t.startsWith("十")) {
+            return 10 + digits.indexOf(t.charAt(1));
+        }
+        if (t.contains("十")) {
+            int i = t.indexOf("十");
+            int tens = digits.indexOf(t.charAt(i - 1));
+            int ones = i + 1 < t.length() ? digits.indexOf(t.charAt(i + 1)) : 0;
+            return tens * 10 + ones;
+        }
+        return t.length() == 1 ? digits.indexOf(t.charAt(0)) : -1;
     }
 
     // ---------- 选品 ----------
@@ -332,6 +440,9 @@ public class AgentPlanServiceImpl implements AgentPlanService {
     private String titleOf(AgentPlanSlots s) {
         StringBuilder sb = new StringBuilder();
         sb.append(s.getWeddingDate() == null ? "待定婚期" : s.getWeddingDate());
+        if (s.isDateFuzzy()) {
+            sb.append("（具体日待定）");
+        }
         sb.append(" ");
         sb.append(s.getCity() == null ? "" : s.getCity());
         sb.append(s.getStyle() == null ? "" : " · " + s.getStyle());
@@ -403,6 +514,7 @@ public class AgentPlanServiceImpl implements AgentPlanService {
         sb.append("【").append(d.getTitle()).append("】\n");
         sb.append("城市：").append(nullSafe(s.getCity()))
                 .append(" · 婚期：").append(nullSafe(s.getWeddingDate()))
+                .append(s.isDateFuzzy() ? "（具体日待定）" : "")
                 .append(" · 预算：¥").append(money(s.getBudget()))
                 .append(" · 人数：").append(s.getGuestCount() == null ? "待定" : s.getGuestCount() + " 人")
                 .append(" · 风格：").append(nullSafe(s.getStyle())).append("\n\n");
