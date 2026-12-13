@@ -9,9 +9,11 @@ import com.wedding.dto.AgentRecommendRequest;
 import com.wedding.dto.AgentRecommendResponse;
 import com.wedding.entity.User;
 import com.wedding.dto.AgentConversationDetail;
+import com.wedding.dto.AgentTrace;
 import com.wedding.dto.AgentConversationSummary;
 import com.wedding.service.AgentChatService;
 import com.wedding.service.AgentConversationService;
+import com.wedding.service.AgentTraceStore;
 import com.wedding.service.AgentIndexService;
 import com.wedding.service.AgentRecommendService;
 import com.wedding.service.UserService;
@@ -36,6 +38,7 @@ public class AgentController {
     private final AgentRecommendService recommendService;
     private final AgentIndexService indexService;
     private final AgentConversationService conversationService;
+    private final AgentTraceStore traceStore;
     private final UserService userService;
 
     // 对话:带会话续聊;返回正文 + 引用(引用由服务端回填)
@@ -66,6 +69,17 @@ public class AgentController {
     public Result<AgentConversationDetail> conversation(@PathVariable Long id,
                                                         @RequestAttribute("userId") Long userId) {
         return Result.success(conversationService.detail(userId, id));
+    }
+
+    // 某条历史回答的执行轨迹(回看当时检索到什么、prompt 长什么样)
+    @RequireLogin
+    @GetMapping("/messages/{id}/trace")
+    public Result<AgentTrace> messageTrace(@PathVariable Long id, @RequestAttribute("userId") Long userId) {
+        AgentTrace trace = traceStore.findForMessage(id, userId);
+        if (trace == null) {
+            throw new com.wedding.exception.BusinessException("这条回答没有留轨迹（当时未开启调试）");
+        }
+        return Result.success(trace);
     }
 
     // 重建 RAG 索引(管理员;演示前手动刷一次也行,启动时为空会自动建)

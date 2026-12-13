@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wedding.dto.AgentChatRequest;
 import com.wedding.dto.AgentChatResponse;
 import com.wedding.dto.AgentChunkHit;
+import com.wedding.dto.AgentMemoryItem;
 import com.wedding.dto.AgentCitation;
 import com.wedding.dto.AgentTrace;
 import com.wedding.dto.AgentUserProfile;
@@ -14,6 +15,8 @@ import com.wedding.repository.AgentConversationRepository;
 import com.wedding.repository.AgentMessageRepository;
 import com.wedding.service.AgentChatService;
 import com.wedding.service.AgentRetrievalService;
+import com.wedding.service.AgentMemoryService;
+import com.wedding.service.AgentTraceStore;
 import com.wedding.service.AgentUserProfileService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -45,6 +48,8 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final AgentMessageRepository messageRepository;
     private final AgentRetrievalService retrievalService;
     private final AgentUserProfileService profileService;
+    private final AgentMemoryService memoryService;
+    private final AgentTraceStore traceStore;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -87,11 +92,15 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 AgentMessageRepository messageRepository,
                                 AgentRetrievalService retrievalService,
                                 AgentUserProfileService profileService,
+                                AgentMemoryService memoryService,
+                                AgentTraceStore traceStore,
                                 ChatClient.Builder chatClientBuilder) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.retrievalService = retrievalService;
         this.profileService = profileService;
+        this.memoryService = memoryService;
+        this.traceStore = traceStore;
         this.chatClient = chatClientBuilder.build();
     }
 
@@ -111,16 +120,36 @@ public class AgentChatServiceImpl implements AgentChatService {
         boolean personalize = !Boolean.FALSE.equals(request.getPersonalize());
         AgentTrace trace = debug ? new AgentTrace() : null;
 
-        // ① 画像:身份、城市、订单/收藏/浏览偏好(脱敏)
+        // ① 会话(先定会话,才能把"当前会话"从记忆里排除)
         long t0 = System.currentTimeMillis();
-        AgentUserProfile profile = personalize ? profileService.profile(userId) : null;
-        addStep(trace, "用户画像", t0, personalize ? profile.getText() : "本次已关闭个性化");
-
-        // ② 会话
-        long t1 = System.currentTimeMillis();
         AgentConversation conversation = resolveConversation(userId, role, request.getConversationId(), question);
-        addStep(trace, "会话", t1, "conversationId=" + conversation.getId()
+        addStep(trace, "会话", t0, "conversationId=" + conversation.getId()
                 + (request.getConversationId() == null ? "（新建）" : "（续聊）"));
+
+        // ② 画像:身份、城市、订单/收藏/浏览偏好(脱敏)
+        long t0b = System.currentTimeMillis();
+        AgentUserProfile profile = personalize ? profileService.profile(userId) : null;
+        addStep(trace, "用户画像", t0b, personalize ? profile.getText() : "本次已关闭个性化");
+
+        // ③ 跨会话记忆:给最多 1 个"过期"的旧会话补摘要,再取最近 3 条
+        long t0c = System.currentTimeMillis();
+        List<AgentMemoryItem> memories = List.of();
+        if (personalize) {
+            try {
+                memoryService.refreshStale(userId, 1);
+                memories = memoryService.recent(userId, conversation.getId(), 3);
+            } catch (Exception e) {
+                log.warn("跨会话记忆读取失败: userId={}, {}", userId, e.getMessage());
+            }
+        }
+        addStep(trace, "跨会话记忆", t0c, memories.isEmpty() ? "0 条摘要"
+                : memories.size() + " 条：" + memories.stream()
+                    .map(m -> m.getTitle() + "…").collect(Collectors.joining("、")));
+        if (trace != null) {
+            trace.setMemory(memories.stream()
+                    .map(m -> "《" + m.getTitle() + "》" + m.getSummary())
+                    .collect(Collectors.toList()));
+        }
 
         saveMessage(conversation.getId(), "user", question, null);
 
@@ -150,7 +179,11 @@ public class AgentChatServiceImpl implements AgentChatService {
         // ④ 组装 prompt:画像(可选) + 历史 + 资料 + 问题
         long t3 = System.currentTimeMillis();
         String history = recentHistory(conversation.getId(), HISTORY_LIMIT);
+        String memoryText = memories.isEmpty() ? "（无）"
+                : memories.stream().map(m -> "《" + m.getTitle() + "》" + m.getSummary())
+                    .collect(Collectors.joining("\n"));
         String prompt = "【用户画像】\n" + (personalize ? profile.getText() : "（本次已关闭个性化）")
+                + "\n\n【既往对话摘要】\n" + memoryText
                 + "\n\n【对话历史】\n" + (history.isBlank() ? "（无）" : history)
                 + "\n\n【资料】\n" + context
                 + "\n\n【用户问题】\n" + question;
@@ -159,8 +192,8 @@ public class AgentChatServiceImpl implements AgentChatService {
             trace.setPrompt(prompt.length() > 6000 ? prompt.substring(0, 6000) + "…（已截断）" : prompt);
         }
         addStep(trace, "组装 prompt", t3, prompt.length() + " 字（画像 "
-                + (personalize ? profile.getText().length() : 0) + " + 历史 " + history.length()
-                + " + 资料 " + context.length() + "）");
+                + (personalize ? profile.getText().length() : 0) + " + 记忆 " + memoryText.length()
+                + " + 历史 " + history.length() + " + 资料 " + context.length() + "）");
 
         // ⑤ 模型:要 usage,所以取 ChatResponse 而不是只要 content
         long t4 = System.currentTimeMillis();
@@ -195,10 +228,14 @@ public class AgentChatServiceImpl implements AgentChatService {
         // ⑥ 引用回填 + 落库
         long t5 = System.currentTimeMillis();
         List<AgentCitation> usedCitations = pickUsedCitations(answer, citations);
-        saveMessage(conversation.getId(), "assistant", answer, toJson(usedCitations));
+        AgentMessage assistantMessage = saveMessage(conversation.getId(), "assistant", answer, toJson(usedCitations));
         conversation.setUpdatedAt(java.time.LocalDateTime.now());
         conversationRepository.save(conversation);
-        addStep(trace, "落库", t5, "消息 + 引用已保存");
+        addStep(trace, "落库", t5, "消息 + 引用已保存（messageId=" + assistantMessage.getId() + "）");
+
+        // 轨迹持久化:即使 debug=false 也落一行(只有 debug 时才存完整 trace_json)
+        traceStore.save(userId, conversation.getId(), assistantMessage.getId(), question, answer,
+                trace, System.currentTimeMillis() - t0, true);
 
         AgentChatResponse resp = new AgentChatResponse();
         resp.setConversationId(conversation.getId());
@@ -288,14 +325,14 @@ public class AgentChatServiceImpl implements AgentChatService {
         return conversationRepository.save(c);
     }
 
-    private void saveMessage(Long conversationId, String role, String content, String citations) {
+    private AgentMessage saveMessage(Long conversationId, String role, String content, String citations) {
         AgentMessage m = new AgentMessage();
         m.setConversationId(conversationId);
         m.setRole(role);
         m.setContent(content);
         m.setCitations(citations);
         m.setTokens(Math.max(1, content.length() / 2));
-        messageRepository.save(m);
+        return messageRepository.save(m);
     }
 
     private String recentHistory(Long conversationId, int limit) {

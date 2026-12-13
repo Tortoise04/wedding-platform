@@ -9,6 +9,7 @@ import com.wedding.entity.AgentConversation;
 import com.wedding.entity.AgentMessage;
 import com.wedding.exception.BusinessException;
 import com.wedding.repository.AgentConversationRepository;
+import com.wedding.repository.AgentToolLogRepository;
 import com.wedding.repository.AgentMessageRepository;
 import com.wedding.service.AgentConversationService;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ public class AgentConversationServiceImpl implements AgentConversationService {
 
     private final AgentConversationRepository conversationRepository;
     private final AgentMessageRepository messageRepository;
+    private final AgentToolLogRepository toolLogRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -63,6 +65,10 @@ public class AgentConversationServiceImpl implements AgentConversationService {
             item.setContent(m.getContent());
             item.setCitations(parseCitations(m.getCitations()));
             item.setCreatedAt(m.getCreatedAt());
+            if ("assistant".equals(m.getRole())) {
+                item.setHasTrace(toolLogRepository
+                        .existsByMessageIdAndToolNameAndTraceJsonNotNull(m.getId(), "chat"));
+            }
             items.add(item);
         }
         d.setMessages(items);

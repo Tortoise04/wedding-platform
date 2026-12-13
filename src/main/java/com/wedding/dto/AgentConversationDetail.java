@@ -21,5 +21,8 @@ public class AgentConversationDetail {
         private String content;
         private List<AgentCitation> citations;
         private LocalDateTime createdAt;
+
+        // 这条回答是否留有执行轨迹(前端据此显示「轨迹」入口)
+        private boolean hasTrace;
     }
 }

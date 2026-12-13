@@ -59,6 +59,7 @@
 
             <div v-for="(m, i) in messages" :key="i" :class="['msg', m.role]">
               <div class="bubble" v-html="render(m.content)"></div>
+              <button v-if="m.hasTrace" class="trace-link" @click="openTrace(m.id)">查看当时的轨迹</button>
               <div v-if="m.citations && m.citations.length" class="cites">
                 <button v-for="c in m.citations" :key="c.chunkId" class="cite"
                         :class="{ clickable: c.sourceType === 'SERVICE' }"
@@ -89,6 +90,10 @@
                 <span class="th-score">{{ c.score }}</span>
                 <span class="th-title">{{ c.title }}</span>
               </div>
+              <template v-if="lastTrace.memory && lastTrace.memory.length">
+                <div class="trace-sub">注入的跨会话记忆</div>
+                <p class="trace-profile" v-for="(m, i) in lastTrace.memory" :key="i">{{ m }}</p>
+              </template>
               <div class="trace-sub">注入的用户画像</div>
               <p class="trace-profile">{{ lastTrace.userProfile }}</p>
               <div class="trace-foot">
@@ -123,7 +128,7 @@ import { nextTick, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getToken, getRole } from '@/store/auth'
-import { agentChat, getConversation, listConversations } from '@/api/agent'
+import { agentChat, getConversation, getMessageTrace, listConversations } from '@/api/agent'
 
 const route = useRoute()
 const router = useRouter()
@@ -253,7 +258,7 @@ async function toggleHistory() {
 async function openConversation(id) {
   try {
     const d = await getConversation(id)
-    messages.value = (d.messages || []).map(m => ({ role: m.role, content: m.content, citations: m.citations || [] }))
+    messages.value = (d.messages || []).map(m => ({ id: m.id, role: m.role, content: m.content, citations: m.citations || [], hasTrace: m.hasTrace }))
     conversationId.value = d.id
     sessionStorage.setItem('agent_conv', String(d.id))
     lastTrace.value = null
@@ -261,6 +266,16 @@ async function openConversation(id) {
     scrollBottom()
   } catch (e) {
     ElMessage.error('这条对话打不开了')
+  }
+}
+
+// 回看某条历史回答的轨迹（后端只允许本人）
+async function openTrace(messageId) {
+  try {
+    lastTrace.value = await getMessageTrace(messageId)
+    traceEnabled.value = true
+  } catch (e) {
+    ElMessage.warning('这条回答没有留轨迹')
   }
 }
 
@@ -457,5 +472,10 @@ function goLogin() {
   max-height: 180px; overflow: auto; margin: 6px 0 0; padding: 8px;
   background: var(--bg-deep); border-radius: var(--radius-sm);
   font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
+
+.trace-link {
+  align-self: flex-start; margin: 4px 0 0; padding: 0; border: 0; background: none;
+  color: var(--rose-600); font-size: var(--fs-xs); cursor: pointer; text-decoration: underline dotted;
 }
 </style>

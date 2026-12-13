@@ -22,3 +22,8 @@ export function listConversations() {
 export function getConversation(id) {
   return http.get(`/agent/conversations/${id}`)
 }
+
+// 某条历史回答的执行轨迹（后端校验归属；没有留轨迹时返回业务错误）
+export function getMessageTrace(messageId) {
+  return http.get(`/agent/messages/${messageId}/trace`)
+}

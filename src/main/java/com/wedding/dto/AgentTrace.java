@@ -20,6 +20,9 @@ public class AgentTrace {
     // 注入 prompt 的用户画像(脱敏后的文本)
     private String userProfile;
 
+    // 本次注入的跨会话摘要(标题：摘要)
+    private List<String> memory = new ArrayList<>();
+
     // prompt 字符数、拼好的 prompt 全文(调试模板用)与所用模型
     private Integer promptChars;
     private String prompt;
