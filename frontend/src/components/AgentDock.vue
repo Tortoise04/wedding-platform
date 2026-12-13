@@ -13,6 +13,7 @@
             </div>
           </div>
           <div class="head-actions">
+            <button class="link" :class="{ on: planMode }" title="婚礼方案（逐步收集信息）" @click="startPlan">方案</button>
             <button class="link" :class="{ on: traceEnabled }" title="设置（轨迹 / 个性化）" @click="settingsOpen = !settingsOpen">⚙</button>
             <button class="link" title="历史对话" @click="toggleHistory">历史</button>
             <button v-if="messages.length && !showHistory" class="link plus" title="开始新对话" @click="reset">＋</button>
@@ -136,7 +137,7 @@ import { nextTick, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getToken, getRole } from '@/store/auth'
-import { agentChat, getConversation, getMessageTrace, listConversations } from '@/api/agent'
+import { agentChat, agentPlanChat, getConversation, getMessageTrace, listConversations } from '@/api/agent'
 
 const route = useRoute()
 const router = useRouter()
@@ -151,6 +152,8 @@ const history = ref([])
 const traceEnabled = ref(false)
 const settingsOpen = ref(false)
 const personalize = ref(localStorage.getItem('agent_personalize') !== '0')
+const planMode = ref(false)
+const planSlots = ref({})
 const lastTrace = ref(null)
 const traceTotal = computed(() => (lastTrace.value?.steps || []).reduce((a, s) => a + (s.ms || 0), 0))
 const conversationId = ref(Number(sessionStorage.getItem('agent_conv') || 0) || null)
@@ -202,6 +205,10 @@ async function send() {
     ElMessage.warning('登录后才能和小缘对话')
     return
   }
+  if (planMode.value) {
+    await sendPlan(text)
+    return
+  }
   messages.value.push({ role: 'user', content: text })
   input.value = ''
   loading.value = true
@@ -231,6 +238,46 @@ function openCitation(c) {
   if (c.sourceType !== 'SERVICE') return
   router.push(`/services/${c.sourceId}`)
   open.value = false
+}
+
+// 进入方案模式：先给一句开场，再让用户随便说
+function startPlan() {
+  planMode.value = true
+  planSlots.value = {}
+  messages.value.push({ role: 'assistant', content: '好，我们一步步来。先说说你想在哪座城市办、大概什么时候？预算和人数也可以一起说。' })
+  scrollBottom()
+}
+
+function exitPlan() {
+  planMode.value = false
+  messages.value.push({ role: 'assistant', content: '已退出方案模式，还有需要随时叫我。' })
+}
+
+// 方案对话：每轮要么追问，要么直接给方案
+async function sendPlan(text) {
+  messages.value.push({ role: 'user', content: text })
+  input.value = ''
+  loading.value = true
+  scrollBottom()
+  try {
+    const data = await agentPlanChat({ message: text })
+    planSlots.value = data.slots || {}
+    if (data.done && data.plan) {
+      messages.value.push({
+        role: 'assistant',
+        content: data.plan.text || '方案生成好了。',
+        plan: data.plan
+      })
+      planMode.value = false
+    } else {
+      messages.value.push({ role: 'assistant', content: data.question || '再补充一点信息？' })
+    }
+  } catch (e) {
+    messages.value.push({ role: 'assistant', content: '方案这轮没算出来，稍后再试一次。' })
+  } finally {
+    loading.value = false
+    scrollBottom()
+  }
 }
 
 // 复制本次轨迹，便于贴到剪贴板里对比
@@ -492,4 +539,20 @@ function goLogin() {
 .tool-name { color: var(--rose-600); font-weight: 600; }
 .tool-args { color: var(--ink-soft); }
 .tool-ms { margin-left: auto; color: var(--ink-faint); }
+
+/* 方案模式 */
+.plan-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 14px; border-top: 1px solid var(--border); background: var(--rose-50);
+  font-size: var(--fs-xs); color: var(--ink-soft);
+}
+.pb-title { font-weight: 600; color: var(--rose-600); }
+.pb-slots { display: flex; gap: 6px; flex-wrap: wrap; }
+.slot { padding: 1px 8px; border-radius: var(--radius-pill); background: var(--surface); color: var(--ink-faint); border: 1px solid var(--border); }
+.slot.on { color: var(--rose-600); border-color: var(--rose-200); background: #fff; }
+.pb-exit { margin-left: auto; border: 0; background: none; color: var(--ink-faint); cursor: pointer; font-size: var(--fs-xs); }
+.plan-card { margin-top: 6px; border: 1px solid var(--rose-100); border-radius: var(--radius-sm); overflow: hidden; }
+.plan-card table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
+.plan-card td, .plan-card th { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.plan-card th { background: var(--bg); color: var(--ink-soft); font-weight: 600; }
 </style>

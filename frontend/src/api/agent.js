@@ -27,3 +27,13 @@ export function getConversation(id) {
 export function getMessageTrace(messageId) {
   return http.get(`/agent/messages/${messageId}/trace`)
 }
+
+// 婚礼方案对话：每轮要么追问，要么返回方案
+export function agentPlanChat(body) {
+  return http.post('/agent/plan/chat', body)
+}
+
+// 我的方案
+export function myPlans() {
+  return http.get('/agent/plans')
+}
