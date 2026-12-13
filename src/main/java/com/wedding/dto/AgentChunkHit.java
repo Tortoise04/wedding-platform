@@ -20,4 +20,7 @@ public class AgentChunkHit {
 
     // 片段开头(截断)
     private String snippet;
+
+    // 是否真的进了 prompt(候选前 N 条不一定都用)
+    private Boolean used;
 }

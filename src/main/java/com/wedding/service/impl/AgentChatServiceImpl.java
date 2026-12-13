@@ -17,6 +17,8 @@ import com.wedding.service.AgentRetrievalService;
 import com.wedding.service.AgentUserProfileService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,10 +33,10 @@ import java.util.stream.Collectors;
 
 // 厨师:助手对话。
 //
-// 流程:画像 → 会话 → 存用户消息 → 检索片段 → 组 prompt → 调模型 → 回填引用 → 存助手消息。
+// 流程:画像 → 会话 → 存用户消息 → 检索 → 组 prompt → 调模型 → 回填引用 → 存助手消息。
 // 关键约束:引用编号由**服务端**按检索结果赋,模型只负责在正文里写 [1][2];
 //          返回前还会把"模型写了但没检索到"的编号剔掉,防止编造来源。
-// debug=true 时额外返回 trace(每步耗时、命中片段与分数、注入的用户画像)。
+// debug=true 时额外返回 trace(每步耗时、top20 候选与分数、prompt 全文、真实 token 用量、注入的画像)。
 @Service
 @Slf4j
 public class AgentChatServiceImpl implements AgentChatService {
@@ -49,19 +51,36 @@ public class AgentChatServiceImpl implements AgentChatService {
     @Value("${spring.ai.openai.chat.options.model:deepseek-flash}")
     private String modelName;
 
-    private static final int TOP_K = 8;
+    // 进 prompt 的片段数 / 调试时展示的候选数
+    private static final int CONTEXT_K = 8;
+    private static final int TRACE_K = 20;
     private static final int HISTORY_LIMIT = 6;
 
-    private static final String SYSTEM = """
+    // 三个角色共用的事实纪律,再叠加各自的视角
+    private static final String COMMON = """
             你是婚庆平台「缘集」里的助手「小缘」，语气自然、简洁，不说套话。
             规则：
             1. 只能依据【资料】回答；资料里没有的，直接说“平台资料里没有这条，建议咨询客服或管理员”，不要猜。
             2. 引用资料时在句末标 [1][2]，编号必须来自【资料】里给的编号，不要自己编号。
             3. 涉及价格、档期、退款、裁决时，只陈述资料里的内容，不要承诺一定能退/一定能约。
-            4. 用户问“帮我找服务”时，先问清预算、城市、日期、宾客人数中的关键项，再给 2~3 个建议。
-            5. 不透露用户隐私，不展示他人的手机号、真实姓名。
-            6. 【用户画像】说明当前是谁在问：管理员是治理视角、商家是经营视角，不要把他们当买家推荐下单。
+            4. 不透露用户隐私，不展示他人的手机号、真实姓名。
+            5. 【用户画像】说明当前是谁在问，按画像里的身份回答，不要把人设搞错。
             回答用中文，控制在 200 字以内，必要时分点。
+            """;
+
+    private static final String USER_VIEW = """
+            当前提问者是普通用户（买家）。你要帮他挑服务、解释规则、安排婚礼。
+            问“帮我找服务”时，先确认预算、城市、婚期、宾客人数里的关键项，再给 2~3 个具体建议。
+            """;
+
+    private static final String MERCHANT_VIEW = """
+            当前提问者是商家（经营者）。你要帮他从经营角度解决问题：店铺经营、服务上架、档期、评价回复、订单履约。
+            不要把他当买家推荐下单；涉及他自己店铺的数据，先说明“以商家端页面为准”。
+            """;
+
+    private static final String ADMIN_VIEW = """
+            当前提问者是平台管理员（治理者）。你要帮他看平台数据、梳理争议材料、说明规则口径。
+            只给分析和草稿，不代替他做裁决、处罚、封禁等写操作；这类动作必须由他在管理端点确认。
             """;
 
     public AgentChatServiceImpl(AgentConversationRepository conversationRepository,
@@ -88,12 +107,14 @@ public class AgentChatServiceImpl implements AgentChatService {
         }
 
         boolean debug = Boolean.TRUE.equals(request.getDebug());
+        // 缺省开启个性化;显式传 false 就是"这次不要用我的画像"
+        boolean personalize = !Boolean.FALSE.equals(request.getPersonalize());
         AgentTrace trace = debug ? new AgentTrace() : null;
-        long t0 = System.currentTimeMillis();
 
-        // ① 画像:身份、常去城市、订单/收藏概况(脱敏)
-        AgentUserProfile profile = profileService.profile(userId);
-        addStep(trace, "用户画像", t0, profile.getText());
+        // ① 画像:身份、城市、订单/收藏/浏览偏好(脱敏)
+        long t0 = System.currentTimeMillis();
+        AgentUserProfile profile = personalize ? profileService.profile(userId) : null;
+        addStep(trace, "用户画像", t0, personalize ? profile.getText() : "本次已关闭个性化");
 
         // ② 会话
         long t1 = System.currentTimeMillis();
@@ -103,63 +124,78 @@ public class AgentChatServiceImpl implements AgentChatService {
 
         saveMessage(conversation.getId(), "user", question, null);
 
-        // ③ 检索(带分数)
+        // ③ 检索:取 TRACE_K 个候选,前 CONTEXT_K 个进 prompt
         long t2 = System.currentTimeMillis();
-        List<AgentRetrievalService.ScoredChunk> hits = retrievalService.searchScored(question, TOP_K);
+        List<AgentRetrievalService.ScoredChunk> candidates = retrievalService.searchScored(question, TRACE_K);
+        List<AgentRetrievalService.ScoredChunk> used = candidates.subList(0, Math.min(CONTEXT_K, candidates.size()));
         final List<AgentCitation> citations = new ArrayList<>();
-        for (int i = 0; i < hits.size(); i++) {
-            citations.add(toCitation(hits.get(i).chunk(), hits.get(i).score(), i + 1));
+        for (int i = 0; i < used.size(); i++) {
+            citations.add(toCitation(used.get(i).chunk(), i + 1));
         }
-        addStep(trace, "检索", t2, hits.isEmpty() ? "0 条命中" : hits.size() + " 条命中：" +
-                hits.stream().map(h -> h.chunk().getSourceType() + "#" + h.chunk().getSourceId())
-                        .limit(5).collect(Collectors.joining("、")));
+        addStep(trace, "检索", t2, candidates.isEmpty() ? "0 条候选"
+                : candidates.size() + " 条候选，进 prompt " + used.size() + " 条");
         if (trace != null) {
-            trace.setChunks(hits.stream().map(h -> toHit(h, citations)).collect(Collectors.toList()));
-            trace.setUserProfile(profile.getText());
+            trace.setChunks(candidates.stream().map(h -> toHit(h, citations)).collect(Collectors.toList()));
+            trace.setUserProfile(personalize ? profile.getText() : "（已关闭）");
             trace.setModel(modelName);
         }
 
-        String context = hits.isEmpty()
+        String context = used.isEmpty()
                 ? "（本次没有检索到相关资料）"
-                : hits.stream()
+                : used.stream()
                     .map(h -> "[" + indexOf(citations, h) + "]（" + typeLabel(h.chunk().getSourceType()) + "）"
                             + snippet(h.chunk().getContent(), 200))
                     .collect(Collectors.joining("\n"));
 
-        // ④ 组装 prompt
+        // ④ 组装 prompt:画像(可选) + 历史 + 资料 + 问题
         long t3 = System.currentTimeMillis();
         String history = recentHistory(conversation.getId(), HISTORY_LIMIT);
-        String prompt = "【用户画像】\n" + profile.getText()
+        String prompt = "【用户画像】\n" + (personalize ? profile.getText() : "（本次已关闭个性化）")
                 + "\n\n【对话历史】\n" + (history.isBlank() ? "（无）" : history)
                 + "\n\n【资料】\n" + context
                 + "\n\n【用户问题】\n" + question;
         if (trace != null) {
             trace.setPromptChars(prompt.length());
+            trace.setPrompt(prompt.length() > 6000 ? prompt.substring(0, 6000) + "…（已截断）" : prompt);
         }
-        addStep(trace, "组装 prompt", t3, prompt.length() + " 字（历史 " + history.length()
-                + " 字 + 资料 " + context.length() + " 字）");
+        addStep(trace, "组装 prompt", t3, prompt.length() + " 字（画像 "
+                + (personalize ? profile.getText().length() : 0) + " + 历史 " + history.length()
+                + " + 资料 " + context.length() + "）");
 
-        // ⑤ 模型
+        // ⑤ 模型:要 usage,所以取 ChatResponse 而不是只要 content
         long t4 = System.currentTimeMillis();
         String answer;
+        Usage usage = null;
         try {
-            answer = chatClient.prompt().system(SYSTEM).user(prompt).call().content();
+            ChatResponse response = chatClient.prompt().system(systemPrompt(role)).user(prompt).call().chatResponse();
+            answer = response == null || response.getResult() == null ? null
+                    : response.getResult().getOutput().getText();
+            usage = response == null || response.getMetadata() == null ? null : response.getMetadata().getUsage();
         } catch (Exception e) {
             log.error("助手调用失败: userId={}, question={}", userId, question, e);
+            // 调试模式下把失败也留在轨迹里,便于判断是超时还是 4xx
+            if (trace != null) {
+                addStep(trace, "模型", t4, "失败：" + e.getClass().getSimpleName() + " - " + rootMessage(e));
+                throw new BusinessException("助手暂时不可用（" + rootMessage(e) + "）");
+            }
             throw new BusinessException("助手暂时不可用，请稍后再试");
         }
         if (answer == null || answer.isBlank()) {
             answer = "我暂时没想到合适的回答，可以换个问法，或者直接咨询商家。";
         }
         answer = answer.trim();
-        addStep(trace, "模型", t4, modelName + "，回答 " + answer.length() + " 字");
+        addStep(trace, "模型", t4, modelName + "，回答 " + answer.length() + " 字"
+                + (usage != null ? "，token " + usage.getTotalTokens() : ""));
+        if (trace != null && usage != null) {
+            trace.setPromptTokens(usage.getPromptTokens());
+            trace.setCompletionTokens(usage.getCompletionTokens());
+            trace.setTotalTokens(usage.getTotalTokens());
+        }
 
         // ⑥ 引用回填 + 落库
         long t5 = System.currentTimeMillis();
         List<AgentCitation> usedCitations = pickUsedCitations(answer, citations);
-        String citesJson = toJson(usedCitations);
-        saveMessage(conversation.getId(), "assistant", answer, citesJson);
-
+        saveMessage(conversation.getId(), "assistant", answer, toJson(usedCitations));
         conversation.setUpdatedAt(java.time.LocalDateTime.now());
         conversationRepository.save(conversation);
         addStep(trace, "落库", t5, "消息 + 引用已保存");
@@ -172,13 +208,32 @@ public class AgentChatServiceImpl implements AgentChatService {
         return resp;
     }
 
+    // 按角色换视角,事实纪律共用
+    private String systemPrompt(String role) {
+        String view = switch (role == null ? "" : role) {
+            case "MERCHANT" -> MERCHANT_VIEW;
+            case "ADMIN" -> ADMIN_VIEW;
+            default -> USER_VIEW;
+        };
+        return COMMON + "\n" + view;
+    }
+
+    private String rootMessage(Throwable e) {
+        Throwable t = e;
+        while (t.getCause() != null && t.getCause() != t) {
+            t = t.getCause();
+        }
+        String m = t.getMessage();
+        return m == null ? t.getClass().getSimpleName() : (m.length() > 120 ? m.substring(0, 120) : m);
+    }
+
     private void addStep(AgentTrace trace, String name, long since, String detail) {
         if (trace != null) {
             trace.getSteps().add(new AgentTrace.Step(name, System.currentTimeMillis() - since, detail));
         }
     }
 
-    private AgentCitation toCitation(com.wedding.entity.AgentChunk c, double score, int index) {
+    private AgentCitation toCitation(com.wedding.entity.AgentChunk c, int index) {
         AgentCitation cite = new AgentCitation();
         cite.setIndex(index);
         cite.setChunkId(c.getId());
@@ -194,6 +249,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         AgentChunkHit hit = new AgentChunkHit();
         AgentCitation cite = indexOf(citations, h);
         hit.setIndex(cite == null ? null : cite.getIndex());
+        hit.setUsed(cite != null);
         hit.setChunkId(h.chunk().getId());
         hit.setSourceType(h.chunk().getSourceType());
         hit.setSourceId(h.chunk().getSourceId());
@@ -256,17 +312,17 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     List<AgentCitation> pickUsedCitations(String answer, List<AgentCitation> all) {
         Matcher m = CITE.matcher(answer);
-        List<Integer> used = new ArrayList<>();
+        List<Integer> cited = new ArrayList<>();
         while (m.find()) {
-            used.add(Integer.parseInt(m.group(1)));
+            cited.add(Integer.parseInt(m.group(1)));
         }
-        if (used.isEmpty()) {
+        if (cited.isEmpty()) {
             return all.subList(0, Math.min(3, all.size()));
         }
         // 去重:同一来源(如同一个服务的两段描述)只保留编号最小的那条,避免引用卡片重复
         Map<String, AgentCitation> bySource = new LinkedHashMap<>();
         for (AgentCitation c : all) {
-            if (used.contains(c.getIndex())) {
+            if (cited.contains(c.getIndex())) {
                 bySource.putIfAbsent(c.getSourceType() + "#" + c.getSourceId(), c);
             }
         }

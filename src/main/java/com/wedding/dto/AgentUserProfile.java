@@ -20,6 +20,16 @@ public class AgentUserProfile {
     // 收藏数
     private int favoriteCount;
 
+    // 行为偏好:最近浏览过的类目 / 收藏的类目(各取前 2)
+    private String browseCategories;
+    private String favoriteCategories;
+
+    // 最近聊过的主题(最近 3 个会话标题)
+    private String recentTopics;
+
+    // 新用户:没订单、没收藏、没浏览
+    private boolean newUser;
+
     // 商家视角:店铺名 + 城市 + 状态
     private String shopInfo;
 

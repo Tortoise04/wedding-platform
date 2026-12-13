@@ -13,12 +13,18 @@
             </div>
           </div>
           <div class="head-actions">
-            <button class="link" :class="{ on: traceEnabled }" title="显示本次检索与耗时" @click="traceEnabled = !traceEnabled">轨迹</button>
+            <button class="link" :class="{ on: traceEnabled }" title="设置（轨迹 / 个性化）" @click="settingsOpen = !settingsOpen">⚙</button>
             <button class="link" title="历史对话" @click="toggleHistory">历史</button>
             <button v-if="messages.length && !showHistory" class="link plus" title="开始新对话" @click="reset">＋</button>
             <button class="icon" title="收起" @click="open = false">×</button>
           </div>
         </header>
+
+        <div v-if="settingsOpen" class="settings">
+          <label><input type="checkbox" v-model="traceEnabled" /> 显示调用轨迹</label>
+          <label><input type="checkbox" v-model="personalize" /> 使用我的画像</label>
+          <button class="link" :disabled="!lastTrace" @click="copyTrace">复制轨迹 JSON</button>
+        </div>
 
         <div ref="bodyRef" class="panel-body">
           <!-- 游客 -->
@@ -77,15 +83,22 @@
                 <span class="tr-detail">{{ s.detail }}</span>
               </div>
               <div class="trace-sub">检索命中（分数越高越相关）</div>
-              <div class="trace-hit" v-for="c in lastTrace.chunks" :key="c.chunkId">
-                <span class="th-idx">[{{ c.index }}]</span>
+              <div class="trace-hit" :class="{ unused: !c.used }" v-for="c in lastTrace.chunks" :key="c.chunkId">
+                <span class="th-idx">{{ c.used ? '[' + c.index + ']' : '候选' }}</span>
                 <span class="th-type">{{ c.sourceType }}#{{ c.sourceId }}</span>
                 <span class="th-score">{{ c.score }}</span>
                 <span class="th-title">{{ c.title }}</span>
               </div>
               <div class="trace-sub">注入的用户画像</div>
               <p class="trace-profile">{{ lastTrace.userProfile }}</p>
-              <div class="trace-foot">prompt {{ lastTrace.promptChars }} 字 · 模型 {{ lastTrace.model }}</div>
+              <div class="trace-foot">
+                prompt {{ lastTrace.promptChars }} 字 · 模型 {{ lastTrace.model }}
+                <span v-if="lastTrace.totalTokens"> · token {{ lastTrace.promptTokens }} + {{ lastTrace.completionTokens }} = {{ lastTrace.totalTokens }}</span>
+              </div>
+              <details class="trace-prompt" v-if="lastTrace.prompt">
+                <summary>查看拼好的 prompt</summary>
+                <pre>{{ lastTrace.prompt }}</pre>
+              </details>
             </details>
           </template>
         </div>
@@ -123,6 +136,8 @@ const bodyRef = ref(null)
 const showHistory = ref(false)
 const history = ref([])
 const traceEnabled = ref(false)
+const settingsOpen = ref(false)
+const personalize = ref(localStorage.getItem('agent_personalize') !== '0')
 const lastTrace = ref(null)
 const traceTotal = computed(() => (lastTrace.value?.steps || []).reduce((a, s) => a + (s.ms || 0), 0))
 const conversationId = ref(Number(sessionStorage.getItem('agent_conv') || 0) || null)
@@ -178,7 +193,13 @@ async function send() {
   loading.value = true
   scrollBottom()
   try {
-    const data = await agentChat({ message: text, conversationId: conversationId.value, debug: traceEnabled.value })
+    localStorage.setItem('agent_personalize', personalize.value ? '1' : '0')
+    const data = await agentChat({
+      message: text,
+      conversationId: conversationId.value,
+      debug: traceEnabled.value,
+      personalize: personalize.value
+    })
     lastTrace.value = data.trace || null
     conversationId.value = data.conversationId
     sessionStorage.setItem('agent_conv', String(data.conversationId))
@@ -196,6 +217,18 @@ function openCitation(c) {
   if (c.sourceType !== 'SERVICE') return
   router.push(`/services/${c.sourceId}`)
   open.value = false
+}
+
+// 复制本次轨迹，便于贴到剪贴板里对比
+async function copyTrace() {
+  if (!lastTrace.value) return
+  const text = JSON.stringify(lastTrace.value, null, 2)
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('轨迹 JSON 已复制')
+  } catch (e) {
+    ElMessage.warning('复制失败，可展开 prompt 手动复制')
+  }
 }
 
 function reset() {
@@ -405,4 +438,24 @@ function goLogin() {
 .trace-profile { font-size: var(--fs-xs); color: var(--ink-soft); line-height: 1.5; margin: 4px 0; }
 .trace-foot { font-size: var(--fs-xs); color: var(--ink-faint); margin-top: 6px; }
 .head-actions .link.on { color: var(--rose-600); font-weight: 600; }
+
+/* 设置行 */
+.settings {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bg);
+  font-size: var(--fs-xs); color: var(--ink-soft);
+}
+.settings label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.settings .link { margin-left: auto; border: 0; background: none; color: var(--rose-600); cursor: pointer; }
+.settings .link:disabled { color: var(--ink-faint); cursor: not-allowed; }
+
+/* 未进 prompt 的候选 */
+.trace-hit.unused { opacity: .45; }
+.trace-prompt { margin-top: 6px; }
+.trace-prompt summary { font-size: var(--fs-xs); color: var(--rose-600); cursor: pointer; }
+.trace-prompt pre {
+  max-height: 180px; overflow: auto; margin: 6px 0 0; padding: 8px;
+  background: var(--bg-deep); border-radius: var(--radius-sm);
+  font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
 </style>

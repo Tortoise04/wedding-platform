@@ -14,4 +14,7 @@ public class AgentChatRequest {
 
     // true = 返回本次执行的调试轨迹(检索命中、耗时、注入的用户画像)
     private Boolean debug;
+
+    // false = 本次不注入用户画像(隐私开关);缺省 true
+    private Boolean personalize;
 }

@@ -20,9 +20,15 @@ public class AgentTrace {
     // 注入 prompt 的用户画像(脱敏后的文本)
     private String userProfile;
 
-    // prompt 字符数与所用模型
+    // prompt 字符数、拼好的 prompt 全文(调试模板用)与所用模型
     private Integer promptChars;
+    private String prompt;
     private String model;
+
+    // 模型返回的真实 token 用量(不是估算)
+    private Integer promptTokens;
+    private Integer completionTokens;
+    private Integer totalTokens;
 
     @Data
     public static class Step {

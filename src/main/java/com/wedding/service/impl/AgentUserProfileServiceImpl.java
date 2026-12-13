@@ -1,12 +1,17 @@
 package com.wedding.service.impl;
 
 import com.wedding.dto.AgentUserProfile;
+import com.wedding.entity.BrowseHistory;
+import com.wedding.entity.Category;
 import com.wedding.entity.Favorite;
 import com.wedding.entity.Merchant;
 import com.wedding.entity.User;
 import com.wedding.entity.WeddingOrder;
 import com.wedding.entity.WeddingService;
 import com.wedding.exception.BusinessException;
+import com.wedding.repository.AgentConversationRepository;
+import com.wedding.repository.BrowseHistoryRepository;
+import com.wedding.repository.CategoryRepository;
 import com.wedding.repository.FavoriteRepository;
 import com.wedding.repository.MerchantRepository;
 import com.wedding.repository.UserRepository;
@@ -17,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 // 厨师:组装用户画像。
@@ -32,6 +38,9 @@ public class AgentUserProfileServiceImpl implements AgentUserProfileService {
     private final WeddingServiceRepository serviceRepository;
     private final MerchantRepository merchantRepository;
     private final FavoriteRepository favoriteRepository;
+    private final BrowseHistoryRepository browseHistoryRepository;
+    private final CategoryRepository categoryRepository;
+    private final AgentConversationRepository conversationRepository;
 
     @Override
     public AgentUserProfile profile(Long userId) {
@@ -51,6 +60,21 @@ public class AgentUserProfileServiceImpl implements AgentUserProfileService {
 
         List<Favorite> favorites = favoriteRepository.findByUserIdOrderByCreatedAtDesc(userId);
         p.setFavoriteCount(favorites.size());
+
+        // 行为偏好:收藏的类目、最近浏览的类目(各取前 2,比"订单数"更能说明想买什么)
+        p.setFavoriteCategories(topCategories(favorites.stream().map(Favorite::getServiceId).collect(Collectors.toList())));
+        p.setBrowseCategories(topCategories(browseHistoryRepository
+                .findTop20ByUserIdOrderByBrowseTimeDesc(userId).stream()
+                .map(BrowseHistory::getServiceId).collect(Collectors.toList())));
+
+        // 跨会话线索:最近 3 个会话标题
+        p.setRecentTopics(conversationRepository.findByUserIdOrderByUpdatedAtDesc(userId).stream()
+                .limit(3).map(c -> c.getTitle() == null ? "未命名" : c.getTitle())
+                .collect(Collectors.joining("；")));
+
+        // 冷启动:三样都没有,就是新用户
+        p.setNewUser(orders.isEmpty() && favorites.isEmpty()
+                && browseHistoryRepository.findTop20ByUserIdOrderByBrowseTimeDesc(userId).isEmpty());
 
         // 常去城市:最近一笔订单所属商家的城市;没有订单就看有没有店铺
         if (!orders.isEmpty()) {
@@ -102,6 +126,30 @@ public class AgentUserProfileServiceImpl implements AgentUserProfileService {
         };
     }
 
+    // 把一串 serviceId 映射成类目名,按出现次数取前 2
+    private String topCategories(List<Long> serviceIds) {
+        if (serviceIds.isEmpty()) {
+            return null;
+        }
+        Map<Long, Category> categories = new java.util.HashMap<>();
+        categoryRepository.findAll().forEach(c -> categories.put(c.getId(), c));
+        Map<String, Integer> counter = new java.util.LinkedHashMap<>();
+        for (Long sid : serviceIds) {
+            WeddingService svc = serviceRepository.findById(sid).orElse(null);
+            if (svc == null) {
+                continue;
+            }
+            Category c = categories.get(svc.getCategoryId());
+            if (c != null) {
+                counter.merge(c.getName(), 1, Integer::sum);
+            }
+        }
+        return counter.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(2).map(Map.Entry::getKey)
+                .collect(Collectors.joining("、"));
+    }
+
     private String buildText(AgentUserProfile p) {
         StringBuilder sb = new StringBuilder();
         sb.append("身份：").append(switch (p.getRole() == null ? "" : p.getRole()) {
@@ -117,7 +165,19 @@ public class AgentUserProfileServiceImpl implements AgentUserProfileService {
         if (p.getRecentOrders() != null && !p.getRecentOrders().isBlank()) {
             sb.append("（最近：").append(p.getRecentOrders()).append("）");
         }
+        if (p.getFavoriteCategories() != null) {
+            sb.append("；收藏类目：").append(p.getFavoriteCategories());
+        }
+        if (p.getBrowseCategories() != null) {
+            sb.append("；最近浏览：").append(p.getBrowseCategories());
+        }
         sb.append("；收藏：").append(p.getFavoriteCount()).append(" 个服务");
+        if (p.getRecentTopics() != null && !p.getRecentTopics().isBlank()) {
+            sb.append("；最近聊过：").append(p.getRecentTopics());
+        }
+        if (p.isNewUser()) {
+            sb.append("；新用户（还没下单/收藏/浏览，建议先问城市、预算、婚期）");
+        }
         if (p.getShopInfo() != null) {
             sb.append("；本店：").append(p.getShopInfo());
         }
