@@ -18,10 +18,16 @@ import com.wedding.service.AgentRetrievalService;
 import com.wedding.service.AgentMemoryService;
 import com.wedding.service.AgentTraceStore;
 import com.wedding.service.StatsService;
-import com.wedding.service.tool.AgentDataTools;
+import com.wedding.service.tool.AgentPlatformTools;
+import com.wedding.service.tool.AgentAdminTools;
+import com.wedding.service.tool.AgentShopTools;
 import com.wedding.service.tool.ToolRecorder;
 import com.wedding.repository.MerchantRepository;
+import com.wedding.repository.DisputeEvidenceRepository;
+import com.wedding.repository.DisputeRepository;
+import com.wedding.repository.EvaluationRepository;
 import com.wedding.repository.WeddingOrderRepository;
+import com.wedding.repository.WeddingServiceRepository;
 import com.wedding.entity.Merchant;
 import com.wedding.service.AgentUserProfileService;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +65,10 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final StatsService statsService;
     private final WeddingOrderRepository orderRepository;
     private final MerchantRepository merchantRepository;
+    private final WeddingServiceRepository serviceRepository;
+    private final EvaluationRepository evaluationRepository;
+    private final DisputeRepository disputeRepository;
+    private final DisputeEvidenceRepository disputeEvidenceRepository;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -89,12 +99,13 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     private static final String MERCHANT_VIEW = """
             当前提问者是商家（经营者）。你要帮他从经营角度解决问题：店铺经营、服务上架、档期、评价回复、订单履约。
-问自己店的经营数据时调用 getMyShopStats（period 同上），它只会返回他这家店。
+问自己店的经营数据时调用 getMyShopStats（period 同上）；问评价回复时先 getRecentReviews 看原文，再写回复草稿（不要让用户自己复制）；问今天要处理什么时 getPendingOrders；问为什么没曝光/服务状态时 getMyServices。所有工具只返回他这家店。
             不要把他当买家推荐下单；涉及他自己店铺的数据，先说明“以商家端页面为准”。
             """;
 
     private static final String ADMIN_VIEW = """
             当前提问者是平台管理员（治理者）。你要帮他看平台数据、梳理争议材料、说明规则口径。
+问某个争议的材料时,先调用 getDisputeBrief(disputeId) 拿到事实材料与缺口,再按材料归纳;裁决由他做,你只列事实与规则。
 问数据时先调用 getPlatformStats（可传 period：today / this_week / last_week / this_month / all），按工具返回的真实数字回答，不要编。
             只给分析和草稿，不代替他做裁决、处罚、封禁等写操作；这类动作必须由他在管理端点确认。
             """;
@@ -108,6 +119,10 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 StatsService statsService,
                                 WeddingOrderRepository orderRepository,
                                 MerchantRepository merchantRepository,
+                                WeddingServiceRepository serviceRepository,
+                                EvaluationRepository evaluationRepository,
+                                DisputeRepository disputeRepository,
+                                DisputeEvidenceRepository disputeEvidenceRepository,
                                 ChatClient.Builder chatClientBuilder) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -118,6 +133,10 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.statsService = statsService;
         this.orderRepository = orderRepository;
         this.merchantRepository = merchantRepository;
+        this.serviceRepository = serviceRepository;
+        this.evaluationRepository = evaluationRepository;
+        this.disputeRepository = disputeRepository;
+        this.disputeEvidenceRepository = disputeEvidenceRepository;
         this.chatClient = chatClientBuilder.build();
     }
 
@@ -222,12 +241,17 @@ public class AgentChatServiceImpl implements AgentChatService {
         long t4 = System.currentTimeMillis();
         ToolRecorder recorder = new ToolRecorder();
         List<Object> tools = new ArrayList<>();
-        if ("ADMIN".equals(role) || "MERCHANT".equals(role)) {
-            Long merchantId = "MERCHANT".equals(role)
-                    ? merchantRepository.findByUserId(userId).map(Merchant::getId).orElse(null)
-                    : null;
-            Long merchantUserId = "MERCHANT".equals(role) ? userId : null;
-            tools.add(new AgentDataTools(statsService, orderRepository, recorder, merchantUserId, merchantId));
+        if ("ADMIN".equals(role)) {
+            tools.add(new AgentPlatformTools(statsService, orderRepository, recorder));
+            tools.add(new AgentAdminTools(disputeRepository, disputeEvidenceRepository, orderRepository,
+                    serviceRepository, evaluationRepository, recorder));
+        } else if ("MERCHANT".equals(role)) {
+            // 商家工具只挂本店的;身份由服务端注入,模型没有参数可以指定别家
+            Long merchantId = merchantRepository.findByUserId(userId).map(Merchant::getId).orElse(null);
+            if (merchantId != null) {
+                tools.add(new AgentShopTools(statsService, orderRepository, serviceRepository,
+                        evaluationRepository, recorder, userId, merchantId));
+            }
         }
         String answer;
         Usage usage = null;

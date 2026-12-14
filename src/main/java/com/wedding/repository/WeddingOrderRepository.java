@@ -36,6 +36,9 @@ public interface WeddingOrderRepository extends JpaRepository<WeddingOrder, Long
     // 我的订单列表,按下单时间倒序(用户端"我的订单")
     List<WeddingOrder> findByUserIdOrderByCreatedAtDesc(Long userId);
 
+    // 商家的订单列表(助手工具:待接单/经营分析)
+    List<WeddingOrder> findByMerchantIdOrderByCreatedAtDesc(Long merchantId);
+
     // 按创建时间区间查(助手工具:平台/店铺的周、月口径)
     List<WeddingOrder> findByCreatedAtBetween(LocalDateTime from, LocalDateTime to);
 

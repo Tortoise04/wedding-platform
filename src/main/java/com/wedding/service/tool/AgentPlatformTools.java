@@ -15,26 +15,18 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
-// 厨房里的"数据台":让模型自己来取数。
+// 管理员的数据工具:只读、平台口径。
 //
-// 与之前"正则命中就整段注入"的区别:模型可以按需调用、可以传时间范围、一次回答能调多次,
-// 追问"那上周呢"它会带着 period=last_week 再调一次。
-//
-// 安全边界:只读;平台口径只给管理员,商家工具只会过滤到自己店(merchantId 由服务端注入,模型传不了)。
+// 与商家工具分开成两个类,而不是一个类里按角色判断 —— 工具清单本身就是权限边界,
+// 商家那边永远不会看到 getPlatformStats。
 @Slf4j
 @RequiredArgsConstructor
-public class AgentDataTools {
+public class AgentPlatformTools {
 
     private final StatsService statsService;
     private final WeddingOrderRepository orderRepository;
     private final ToolRecorder recorder;
-
-    // 商家口径:merchantUserId 用于取本店快照,merchantId 用于过滤订单;
-    // 都由服务端注入,模型无法伪造(否则商家能查别人店)
-    private final Long merchantUserId;
-    private final Long merchantId;
 
     @Tool(name = "getPlatformStats",
             description = "查询平台经营数据(订单数、成交额、状态分布、热销服务)。"
@@ -47,7 +39,6 @@ public class AgentDataTools {
         String p = normalize(period);
         try {
             Map<String, Object> result = new LinkedHashMap<>(statsService.platformStats());
-            // 带时间范围的,用订单表按 createdAt 过滤;all 直接用现成快照
             if (!"all".equals(p)) {
                 LocalDateTime[] range = rangeOf(p);
                 List<WeddingOrder> orders = orderRepository.findByCreatedAtBetween(range[0], range[1]);
@@ -72,47 +63,6 @@ public class AgentDataTools {
         }
     }
 
-    @Tool(name = "getMyShopStats",
-            description = "查询「我这家店」的经营数据(服务数、浏览量、订单、成交额、评价)。"
-                    + "period 可选: today / this_week / last_week / this_month / all,默认 all。"
-                    + "仅商家可用,只读,只能看到自己店。")
-    public Map<String, Object> getMyShopStats(
-            @ToolParam(description = "时间范围:today / this_week / last_week / this_month / all", required = false)
-            String period) {
-        long t0 = System.currentTimeMillis();
-        String p = normalize(period);
-        try {
-            Map<String, Object> result = new LinkedHashMap<>(statsService.merchantStats(merchantUserId));
-            result.put("period", p);
-            if (!"all".equals(p)) {
-                LocalDateTime[] range = rangeOf(p);
-                List<WeddingOrder> orders = orderRepository.findByCreatedAtBetween(range[0], range[1]).stream()
-                        .filter(o -> merchantId != null && merchantId.equals(o.getMerchantId()))
-                        .collect(Collectors.toList());
-                result.put("range", rangeText(range[0], range[1]));
-                result.put("orderCount", orders.size());
-                result.put("totalAmount", sumAmount(orders));
-                result.put("orderStatusDistribution", distribution(orders));
-                result.put("note", "订单按下单时间过滤,成交额只算已完成;服务/浏览/评价为当前快照");
-            } else {
-                result.put("note", "当前快照");
-            }
-            recorder.record("getMyShopStats", "period=" + p,
-                    "订单 " + result.get("orderCount") + " · 成交额 " + result.get("totalAmount"),
-                    System.currentTimeMillis() - t0, true);
-            return result;
-        } catch (Exception e) {
-            recorder.record("getMyShopStats", "period=" + p, "失败:" + e.getMessage(),
-                    System.currentTimeMillis() - t0, false);
-            throw e;
-        }
-    }
-
-    // 2026-12-01 ~ 2026-12-07(结束日取区间前一天)
-    private String rangeText(LocalDateTime from, LocalDateTime to) {
-        return from.toLocalDate() + " ~ " + to.toLocalDate().minusDays(1);
-    }
-
     private String normalize(String period) {
         if (period == null || period.isBlank()) {
             return "all";
@@ -124,7 +74,6 @@ public class AgentDataTools {
         };
     }
 
-    // 本周从周一开始;上周 = 本周一往前 7 天
     private LocalDateTime[] rangeOf(String period) {
         LocalDate today = LocalDate.now();
         LocalDate monday = today.minusDays(today.getDayOfWeek().getValue() - 1L);
@@ -138,7 +87,10 @@ public class AgentDataTools {
         };
     }
 
-    // 成交额口径与平台/商家统计保持一致:只算「已完成」订单
+    private String rangeText(LocalDateTime from, LocalDateTime to) {
+        return from.toLocalDate() + " ~ " + to.toLocalDate().minusDays(1);
+    }
+
     private BigDecimal sumAmount(List<WeddingOrder> orders) {
         return orders.stream()
                 .filter(o -> o.getStatus() == OrderStatus.COMPLETED)
