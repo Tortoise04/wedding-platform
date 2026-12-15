@@ -61,7 +61,7 @@
         <el-table-column label="操作" width="150" align="right">
           <template #default="s">
             <template v-if="s.row.auditStatus === 'PENDING'">
-              <el-button size="small" type="primary" @click="audit(s.row, true)">通过</el-button>
+              <el-button size="small" type="primary" @click="approve(s.row)">通过</el-button>
               <el-button size="small" @click="reject(s.row)">驳回</el-button>
             </template>
             <template v-else-if="s.row.auditStatus === 'APPROVED'">
@@ -126,6 +126,24 @@ async function audit(row, approved) {
   } catch (e) {
     notifyError(e, '操作失败，请重试')
   }
+}
+
+// 通过后商家即可上架、不可退回待审，与驳回/下架一样属于不可逆操作，先二次确认。
+async function approve(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认通过服务「${row.name}」？通过后商家即可上架，且不可退回待审。`,
+      '通过确认',
+      {
+        confirmButtonText: '确认通过',
+        cancelButtonText: '再看看',
+        type: 'warning'
+      }
+    )
+  } catch (e) {
+    return // 用户取消：不发请求
+  }
+  audit(row, true)
 }
 
 async function reject(row) {

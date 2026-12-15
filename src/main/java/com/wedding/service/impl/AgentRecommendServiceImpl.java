@@ -6,6 +6,7 @@ import com.wedding.dto.AgentServiceCard;
 import com.wedding.entity.Category;
 import com.wedding.entity.Merchant;
 import com.wedding.entity.WeddingService;
+import com.wedding.enums.AuditStatus;
 import com.wedding.repository.CategoryRepository;
 import com.wedding.repository.MerchantRepository;
 import com.wedding.repository.WeddingServiceRepository;
@@ -28,6 +29,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AgentRecommendServiceImpl implements AgentRecommendService {
 
+    // R-34:空结果统一提示(关键词无匹配 / 条件过严 / 关键词只有停用词)
+    private static final String NO_MATCH_NOTE = "按当前条件没有找到匹配的在架服务，可以换个关键词或放宽预算/城市";
+
     private final WeddingServiceRepository serviceRepository;
     private final MerchantRepository merchantRepository;
     private final CategoryRepository categoryRepository;
@@ -41,7 +45,14 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
         Map<Long, Category> categories = new HashMap<>();
         categoryRepository.findAll().forEach(c -> categories.put(c.getId(), c));
 
-        List<String> tokens = req.getKeyword() == null ? List.of() : AgentRetrievalServiceImpl.tokens(req.getKeyword());
+        String keyword = req.getKeyword() == null ? "" : req.getKeyword().trim();
+        boolean hasKeyword = !keyword.isEmpty();
+        List<String> tokens = hasKeyword ? AgentRetrievalServiceImpl.tokens(keyword) : List.of();
+        // R-34:关键词非空但分词后全是停用词(如"婚礼""平台")——没有可匹配的词元,直接空结果,
+        // 不要退化成"按销量取前几个"把不相关服务说成匹配结果
+        if (hasKeyword && tokens.isEmpty()) {
+            return emptyResponse();
+        }
 
         List<Map.Entry<WeddingService, Double>> scored = new ArrayList<>();
         for (WeddingService s : serviceRepository.findAll()) {
@@ -49,6 +60,12 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
                 continue;
             }
             if (s.getShelfStatus() == null || s.getShelfStatus() != 1) {
+                continue;
+            }
+            Merchant m = merchants.get(s.getMerchantId());
+            // R-01 助手侧可见性闸门 + R-34:商家不存在/未过审/已停用,其服务不进推荐(无关键词时也要过滤)
+            if (m == null || m.getAuditStatus() != AuditStatus.APPROVED
+                    || m.getStatus() == null || m.getStatus() != 1) {
                 continue;
             }
             if (req.getCategoryId() != null && !req.getCategoryId().equals(s.getCategoryId())) {
@@ -60,12 +77,16 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
             if (req.getPriceMax() != null && s.getPrice() != null && s.getPrice().compareTo(req.getPriceMax()) > 0) {
                 continue;
             }
-            Merchant m = merchants.get(s.getMerchantId());
             if (req.getCity() != null && !req.getCity().isBlank()
-                    && (m == null || m.getCity() == null || !m.getCity().contains(req.getCity()))) {
+                    && (m.getCity() == null || !m.getCity().contains(req.getCity()))) {
                 continue;
             }
-            scored.add(Map.entry(s, keywordScore(s, tokens)));
+            double score = keywordScore(s, tokens);
+            // R-34:有关键词时,关键词得分为 0 的服务不进入结果
+            if (hasKeyword && score <= 0) {
+                continue;
+            }
+            scored.add(Map.entry(s, score));
         }
 
         scored.sort(Comparator.comparingDouble((Map.Entry<WeddingService, Double> e) -> e.getValue()).reversed());
@@ -93,9 +114,15 @@ public class AgentRecommendServiceImpl implements AgentRecommendService {
 
         AgentRecommendResponse resp = new AgentRecommendResponse();
         resp.setItems(items);
-        resp.setNote(items.isEmpty()
-                ? "按当前条件没有找到在架服务，可以把预算或城市放宽一点"
+        resp.setNote(items.isEmpty() ? NO_MATCH_NOTE
                 : "按你的条件从平台在架服务里筛出 " + items.size() + " 个，价格与评分均来自平台真实数据");
+        return resp;
+    }
+
+    private AgentRecommendResponse emptyResponse() {
+        AgentRecommendResponse resp = new AgentRecommendResponse();
+        resp.setItems(List.of());
+        resp.setNote(NO_MATCH_NOTE);
         return resp;
     }
 

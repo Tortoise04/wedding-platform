@@ -78,7 +78,7 @@ public class JwtInterceptor implements HandlerInterceptor {
 
         String token = header.substring("Bearer ".length());
 
-        // 验签:通过后把"当前用户是谁"写入 request,供后面的 Controller 取用
+        // 验签:通过后把"当前用户是谁"(userId / role)写入 request,供后面的 Controller 取用
         try {
             Claims claims = jwtUtil.parseToken(token);
 
@@ -86,6 +86,9 @@ public class JwtInterceptor implements HandlerInterceptor {
             request.setAttribute("userId", userId);
 
             String role = claims.get("role", String.class);
+            // 角色同样写入 request,供 Controller 做"本人 / 管理员"等细粒度判断;
+            // 下面会回库核对角色与 token 一致(不一致直接 403),所以 Controller 取到的 role 必然与库内一致。
+            request.setAttribute("role", role);
             // 把角色换算成权限等级
             int userLevel = levelOf(role);
 

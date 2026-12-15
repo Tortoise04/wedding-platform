@@ -4,12 +4,15 @@ import com.wedding.common.Result;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 // 全局异常处理器 —— 系统里唯一"catch 后把结果返回给用户"的地方。
 //
@@ -35,6 +38,33 @@ public class GlobalExceptionHandler {
         // 走到这里说明请求体已经超过 yml 的 multipart 上限(50MB/60MB),Controller 里的分档判断还没轮到,
         // 所以文案不分类型,直接报两档额度,免得传 60MB 视频的用户看到"文件不能超过 5MB"而困惑
         return Result.fail(400, "文件超出上传大小限制(视频 50MB,其它 5MB)");
+    }
+
+    // 未知路径:没有任何 Controller / 静态资源匹配该 URL(如 GET /api/no-such-route)。
+    // Spring 6.1+ 由资源处理器抛 NoResourceFoundException;不单独接住会落进 500 兜底,
+    // 本该是 404 的客户端错误却显示成"系统繁忙"。
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    @ExceptionHandler(NoResourceFoundException.class)
+    public Result<Void> handleNoResourceFound(NoResourceFoundException e) {
+        log.warn("接口不存在: {}", e.getMessage());
+        return Result.fail(404, "接口不存在");
+    }
+
+    // 请求方法不支持:路径匹配但 HTTP 方法不对(如 GET /api/agent/recommend,该接口只收 POST)。
+    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public Result<Void> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
+        log.warn("请求方法不支持: {}", e.getMessage());
+        return Result.fail(405, "请求方法不支持");
+    }
+
+    // 上传缺文件字段:multipart 请求里没带 file 这一 part(如 POST /api/files/upload 不带 file)。
+    // 属客户端传参错误,按 400 提示"缺少上传文件",不落进 500 兜底。
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public Result<Void> handleMissingPart(MissingServletRequestPartException e) {
+        log.warn("缺少上传文件: {}", e.getMessage());
+        return Result.fail(400, "缺少上传文件");
     }
 
     // 兜底:其余没预料到的异常(空指针、数据库异常……)。

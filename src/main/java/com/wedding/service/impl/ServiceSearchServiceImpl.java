@@ -1,5 +1,6 @@
 package com.wedding.service.impl;
 
+import com.wedding.common.PageUtils;
 import com.wedding.dto.ServiceSearchQuery;
 import com.wedding.entity.BrowseHistory;
 import com.wedding.entity.Evaluation;
@@ -72,7 +73,10 @@ public class ServiceSearchServiceImpl implements ServiceSearchService {
     // 门户搜索:默认只查上架的,再按关键词 / 分类 / 价格 / 商家逐条叠加条件,分页返回。
     @Override
     public Page<WeddingService> search(ServiceSearchQuery query) {
-        Specification<WeddingService> spec = Specification.where(ServiceSpecs.shelfOn());   // 上架查询
+        // ★ 公开可见性闸门(R-01):必须「审核通过 + 已上架」才可被搜到,待审 / 驳回的服务
+        //   即使被误上架也不能出现;已过审但下架的服务同样不出现(与 R-05 的直链口径区分)
+        Specification<WeddingService> spec = Specification.where(ServiceSpecs.shelfOn())
+                .and(ServiceSpecs.auditApproved());
 
         // 店被停用(或还没过审)后,名下服务不再对外露出 —— 否则「停用商家」只挡住了店铺页
         List<Long> liveMerchantIds = merchantRepository
@@ -100,7 +104,8 @@ public class ServiceSearchServiceImpl implements ServiceSearchService {
         }
 
         Sort sort = resolveSort(query.getSort());
-        PageRequest pageable = PageRequest.of(
+        // 分页入参统一收口(R-12):page<0 / size<=0 不再 500,size 夹取到 1~100
+        PageRequest pageable = PageUtils.of(
                 query.getPage() == null ? 0 : query.getPage(),
                 query.getSize() == null ? 10 : query.getSize(),
                 sort);
@@ -161,9 +166,9 @@ public class ServiceSearchServiceImpl implements ServiceSearchService {
     // 登录用户顺带记一条浏览记录(游客不记,FR-U-06-3)。
     @Override
     public Map<String, Object> getDetail(Long id, Long userId){
-        // 主服务,查不到即报错
-        WeddingService service = weddingServiceRepository.findById(id)
-                .orElseThrow(() -> new BusinessException("服务不存在: " + id));
+        // 主服务:不存在或未过审一律拒绝(R-05);已过审但已下架仍允许直链查看(保留历史订单
+        // 入口与前端「已下架」提示页,见 R-45)
+        WeddingService service = requireApprovedService(id);
 
         // 记录浏览:只有登录用户才记(公开接口,游客 userId 为 null)
         if (userId != null) {
@@ -217,6 +222,9 @@ public class ServiceSearchServiceImpl implements ServiceSearchService {
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> publicEvaluations(Long serviceId) {
+        // ⓪ 可见性闸门(R-05):服务不存在或未过审时,评价同样不对外;已过审但已下架仍可看
+        requireApprovedService(serviceId);
+
         // ① 一条 JPQL:评分 → 该评分的条数
         String jpql = "select e.score, count(e) from Evaluation e "
                 + "where e.serviceId = :serviceId and e.auditStatus = :auditStatus "
@@ -283,6 +291,14 @@ public class ServiceSearchServiceImpl implements ServiceSearchService {
         result.put("distribution", distribution);
         result.put("list", list);
         return result;
+    }
+
+    // 公开可见性校验(R-05):服务不存在或未审核通过,统一按同一文案业务拒绝;
+    // 已过审但 shelfStatus=0 的服务仍放行(R-45:保留历史订单入口与前端「已下架」提示页)。
+    private WeddingService requireApprovedService(Long serviceId) {
+        return weddingServiceRepository.findById(serviceId)
+                .filter(s -> "APPROVED".equals(s.getAuditStatus()))
+                .orElseThrow(() -> new BusinessException("服务不存在或未审核通过"));
     }
 
     // 评价人标签:匿名的一律「匿名用户」,其余用脱敏后的姓名

@@ -8,6 +8,7 @@ import com.wedding.dto.RegisterRequest;
 import com.wedding.dto.ResetPasswordRequest;
 import com.wedding.dto.UpdateProfileRequest;
 import com.wedding.entity.User;
+import com.wedding.exception.BusinessException;
 import com.wedding.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -25,12 +26,17 @@ public class UserController {
 
     private final UserService userService;
 
-    // GET /api/users/{id} → 按 id 查一个用户(1 档:登录后即可查看)
-    // ⚠️ 注意:本接口会把 real_name / phone / email 一并返回,属于"登录用户可看他人资料",
-    //    后续做个人中心时应改成"只能看自己",或返回不含敏感字段的 VO。
+    // GET /api/users/{id} → 按 id 查一个用户(1 档:登录后仅本人或管理员可查)
+    // 返回体含 real_name / phone / email 等资料,不能让"登录即可按 id 看任意人":
+    // 仅本人或 ADMIN 放行,其余抛业务异常(按 AGENTS 2.7,业务拒绝统一用 400,不另造 403 业务码)。
     @RequireLogin
     @GetMapping("/{id}")
-    public Result<User> getUser(@PathVariable Long id) {
+    public Result<User> getUser(@PathVariable Long id,
+                                @RequestAttribute("userId") Long currentUserId,
+                                @RequestAttribute("role") String role) {
+        if (!"ADMIN".equals(role) && !currentUserId.equals(id)) {
+            throw new BusinessException("无权查看他人资料");
+        }
         return Result.success(userService.getUserById(id));
     }
 

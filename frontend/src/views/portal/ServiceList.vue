@@ -162,6 +162,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import http from '@/api/http'
 import ServiceCover from '@/components/ServiceCover.vue'
+import { priceText } from '@/lib/money'
 
 const route = useRoute()
 const router = useRouter()
@@ -189,10 +190,6 @@ const coverIds = computed(() => {
   })
 })
 
-const priceText = v => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) : '—'
-}
 const scoreText = v => {
   const n = Number(v)
   return Number.isFinite(n) && n > 0 ? n.toFixed(1) : '—'

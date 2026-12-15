@@ -81,10 +81,11 @@ public class UserServiceImpl implements UserService {
         if (password == null || password.isBlank()) {
             throw new BusinessException("密码不能为空");
         }
+        // 用户不存在与密码错误统一文案,避免通过报错差异枚举用户名(账号是否存在)
         User user = userRepository.findByUsername(name)
-                .orElseThrow(() -> new BusinessException("用户不存在: " + name));
+                .orElseThrow(() -> new BusinessException("用户名或密码错误"));
         if (!passwordMatches(user, password)){
-            throw new BusinessException("密码错误");
+            throw new BusinessException("用户名或密码错误");
         }
         // 店被平台停用后,商家账号不该还能进商家端接单改服务 ——
         // 这里挡在签发 token 之前;已签发的旧 token 由 JwtInterceptor 每次请求挡。

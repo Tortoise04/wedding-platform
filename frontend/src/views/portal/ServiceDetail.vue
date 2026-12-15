@@ -44,7 +44,7 @@
           class="banner-img"
           :src="bannerSrc"
           :alt="`${categoryName(service.categoryId)}实拍：${service.name}`"
-          @error="bannerBroken = true"
+          @error="onBannerError"
         />
         <div class="banner-veil" aria-hidden="true"></div>
         <div class="banner-body">
@@ -357,6 +357,7 @@ import { ElMessage } from 'element-plus'
 import http from '@/api/http'
 import { getRole, getToken } from '@/store/auth'
 import { coverFor, categoryName } from '@/lib/imagery'
+import { priceText } from '@/lib/money'
 
 const route = useRoute()
 const router = useRouter()
@@ -379,6 +380,8 @@ const merchant = ref(null)
 const favorited = ref(false)
 const loading = ref(true)
 const bannerBroken = ref(false)
+// 上传封面加载失败后置 true：bannerSrc 自动切到静态兜底图；兜底图再失败才 bannerBroken 占位
+const bannerFallback = ref(false)
 const bookbarEl = ref(null)
 const showBar = ref(false)
 
@@ -453,7 +456,23 @@ const orderRules = {
   ]
 }
 
-const bannerSrc = computed(() => coverFor(service.value))
+// 主视觉：商家上传封面优先；为空或加载失败回退静态分类图（详情页不传 seed）
+const bannerUploaded = computed(() => {
+  const url = service.value?.coverUrl
+  return typeof url === 'string' && url.trim() ? url.trim() : ''
+})
+const bannerSrc = computed(() => {
+  if (bannerUploaded.value && !bannerFallback.value) return bannerUploaded.value
+  return coverFor(service.value)
+})
+// 失败分两级：上传封面挂了先退回静态图；已在使用静态图（或没传封面）再挂才显示 broken 占位
+function onBannerError() {
+  if (bannerUploaded.value && !bannerFallback.value && coverFor(service.value) !== bannerUploaded.value) {
+    bannerFallback.value = true
+    return
+  }
+  bannerBroken.value = true
+}
 
 // ===== 档期展示：概览一行 + 紧凑表 =====
 const SLOT_ORDER = ['整天', '上午', '下午', '晚间']
@@ -493,10 +512,6 @@ const schedSummary = computed(() => {
 const visibleDays = computed(() => showAllDays.value ? bookableDays.value : bookableDays.value.slice(0, SCHED_PREVIEW))
 const introText = computed(() => service.value?.content || service.value?.description || '商家尚未填写服务介绍。')
 
-const priceText = v => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) : '—'
-}
 const scoreText = v => {
   const n = Number(v)
   return Number.isFinite(n) && n > 0 ? n.toFixed(1) : '—'
@@ -506,6 +521,9 @@ const scoreText = v => {
 const isOffShelf = computed(() => !!service.value && Number(service.value.shelfStatus) !== 1)
 
 async function load() {
+  // 换服务/重拉时回到初始态：先试上传封面，再回退静态图，不能带着上一个服务的失败标记
+  bannerBroken.value = false
+  bannerFallback.value = false
   try {
     const data = await http.get(`/services/${route.params.id}`)
     service.value = data.service
@@ -719,6 +737,10 @@ watch(() => route.params.id, (id, old) => {
   border-radius: var(--radius-lg);
   background: var(--ink);
   aspect-ratio: 3 / 1;
+}
+/* 上传封面与静态兜底图都加载失败时的占位：沿用首页 Hero 同源深色渐变，白字标题仍可读 */
+.banner--empty {
+  background-image: linear-gradient(115deg, #3C2A31 0%, var(--ink) 55%, #4A343B 100%);
 }
 .banner-img {
   position: absolute;

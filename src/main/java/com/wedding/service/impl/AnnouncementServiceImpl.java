@@ -41,6 +41,12 @@ public class AnnouncementServiceImpl implements AnnouncementService {
         if (request.getTitle() == null || request.getTitle().isBlank()) {
             throw new BusinessException("公告标题不能为空");
         }
+        // 标题按 trim 后的长度校验,按 Unicode 码点计数(codePointCount):与 MySQL VARCHAR(200) 的字符口径一致,
+        // 避免 emoji 等代理对被 UTF-16 length 多算而误判;超长直接拒绝,不落库。
+        String title = request.getTitle().trim();
+        if (title.codePointCount(0, title.length()) > 200) {
+            throw new BusinessException("公告标题不能超过 200 个字符");
+        }
 
         // ② 决定这次是发布还是存草稿(缺省即草稿)
         Integer status = request.getStatus();                 // 可为 null
@@ -54,7 +60,7 @@ public class AnnouncementServiceImpl implements AnnouncementService {
         // ③ 创建并保存(★ 发布人来自 token,不是请求体)
         Announcement a = new Announcement();
         a.setPublisherId(adminId);
-        a.setTitle(request.getTitle().trim());
+        a.setTitle(title);
         a.setContent(request.getContent());
         a.setStatus(finalStatus);
         a.setPublishTime(finalStatus == PUBLISHED ? LocalDateTime.now() : null);   // ★ 发布才盖章

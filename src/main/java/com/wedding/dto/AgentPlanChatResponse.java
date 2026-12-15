@@ -17,6 +17,9 @@ public class AgentPlanChatResponse {
     // 这一轮要问的问题(null 表示已经够了)
     private String question;
 
+    // 本轮对用户输入的修正说明(如日期无效/已顺延、预算低于下限未采纳),没有则为 null
+    private String notice;
+
     // 是否已经生成方案
     private boolean done;
 

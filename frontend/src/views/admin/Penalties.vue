@@ -118,7 +118,8 @@ async function load() {
 
 async function openCreate() {
   try {
-    merchants.value = (await http.get('/merchants')) || []
+    // 管理端商家接口：返回全部商家（含停用/未过审），公开 /merchants 只含已过审且在营的
+    merchants.value = (await http.get('/admin/merchants')) || []
   } catch (e) {
     notifyError(e, '商家列表加载失败')
     return

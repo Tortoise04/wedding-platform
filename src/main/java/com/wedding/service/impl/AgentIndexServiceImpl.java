@@ -56,7 +56,7 @@ public class AgentIndexServiceImpl implements AgentIndexService {
 
         List<AgentChunk> chunks = new ArrayList<>();
 
-        // ① 服务:只索引"审核通过 + 在架"的,未过审/已下架不进检索
+        // ① 服务:只索引"审核通过 + 在架 + 商家在营"的,未过审/已下架/停用商家不进检索
         for (WeddingService s : serviceRepository.findAll()) {
             if (!"APPROVED".equals(s.getAuditStatus())) {
                 continue;
@@ -65,12 +65,19 @@ public class AgentIndexServiceImpl implements AgentIndexService {
                 continue;
             }
             Merchant m = merchants.get(s.getMerchantId());
+            // R-01 助手侧可见性闸门:商家不存在/未过审/已停用,其服务不进入 RAG 索引(否则停用商家的服务仍可被助手引用)
+            if (m == null || m.getAuditStatus() != AuditStatus.APPROVED
+                    || m.getStatus() == null || m.getStatus() != 1) {
+                continue;
+            }
             Category c = categories.get(s.getCategoryId());
+            String categoryName = c == null ? "未分类" : c.getName();
+            String unit = s.getUnit() == null ? "次" : s.getUnit();
             String head = "服务《" + s.getName() + "》"
-                    + "｜类目：" + (c == null ? "未分类" : c.getName())
-                    + "｜商家：" + (m == null ? "未知" : m.getShopName())
-                    + "｜城市：" + (m == null || m.getCity() == null ? "未填写" : m.getCity())
-                    + "｜价格：" + s.getPrice() + " 元/" + (s.getUnit() == null ? "次" : s.getUnit())
+                    + "｜类目：" + categoryName
+                    + "｜商家：" + m.getShopName()
+                    + "｜城市：" + (m.getCity() == null ? "未填写" : m.getCity())
+                    + "｜价格：" + s.getPrice() + " 元/" + unit
                     + "｜评分：" + (s.getScore() == null ? "暂无" : s.getScore());
             chunks.add(chunk("SERVICE", s.getId(), "name", 0, head, 0, head.length(), s.getName()));
 
@@ -78,7 +85,12 @@ public class AgentIndexServiceImpl implements AgentIndexService {
             if (desc != null && !desc.isBlank()) {
                 int idx = 1;
                 for (int[] seg : split(desc)) {
-                    String text = "服务《" + s.getName() + "》介绍：" + desc.substring(seg[0], seg[1]);
+                    // R-26:描述片前缀并入类目/价格/单位,与头片信息一致。
+                    // 同一服务只保留得分最高的一片(PER_SOURCE_CAP=1),这样描述片命中时价格不会丢。
+                    String text = "服务《" + s.getName() + "》"
+                            + "｜类目：" + categoryName
+                            + "｜价格：" + s.getPrice() + " 元/" + unit
+                            + " 介绍：" + desc.substring(seg[0], seg[1]);
                     chunks.add(chunk("SERVICE", s.getId(), "description", idx++, text, seg[0], seg[1], s.getName()));
                 }
             }
@@ -99,7 +111,11 @@ public class AgentIndexServiceImpl implements AgentIndexService {
 
         // ③ 规则知识库:启用中的条目
         for (AgentKb kb : kbRepository.findByStatus(1)) {
-            String text = "平台规则《" + kb.getTitle() + "》：" + kb.getContent();
+            // R-24:把 keywords 放到正文前置段,让同义说法(如"退钱""投诉")也能被 2-gram 检索命中
+            String keywords = kb.getKeywords() == null ? "" : kb.getKeywords().trim();
+            String text = "平台规则《" + kb.getTitle() + "》"
+                    + (keywords.isEmpty() ? "" : "｜关键词：" + keywords)
+                    + "：" + kb.getContent();
             chunks.add(chunk("KB", kb.getId(), "content", 0, text, 0, text.length(), kb.getTitle()));
         }
 

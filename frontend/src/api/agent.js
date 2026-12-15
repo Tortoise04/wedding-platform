@@ -29,11 +29,18 @@ export function getMessageTrace(messageId) {
 }
 
 // 婚礼方案对话：每轮要么追问，要么返回方案
+// 与 /agent/chat 同用 60s 超时：方案轮次要先调模型抽槽位、齐了还可能在同轮生成方案，
+// 默认 15s 在模型抖动时可能先在前端超时（服务端其实已完成，重试会误以为没成功）。
 export function agentPlanChat(body) {
-  return http.post('/agent/plan/chat', body)
+  return http.post('/agent/plan/chat', body, { timeout: 60000 })
 }
 
 // 我的方案
 export function myPlans() {
   return http.get('/agent/plans')
+}
+
+// 单份方案详情（只能看自己的；列表页拿到 id 后按需取全文）
+export function getPlan(id) {
+  return http.get(`/agent/plans/${id}`)
 }

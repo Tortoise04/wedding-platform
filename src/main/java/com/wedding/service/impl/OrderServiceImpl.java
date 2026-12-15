@@ -3,6 +3,7 @@ package com.wedding.service.impl;
 import com.wedding.dto.AdminCancelOrderRequest;
 import com.wedding.dto.AfterSaleRequest;
 import com.wedding.dto.CreateOrderRequest;
+import com.wedding.common.PageUtils;
 import com.wedding.entity.Merchant;
 import com.wedding.entity.OrderStatusLog;
 import com.wedding.entity.ServiceSchedule;
@@ -22,7 +23,6 @@ import com.wedding.service.OrderService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -369,7 +369,8 @@ public class OrderServiceImpl implements OrderService {
             query.orderBy(cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
             return cb.and(conditions.toArray(new Predicate[0]));
         };
-        return weddingOrderRepository.findAll(spec, PageRequest.of(page, size));
+        // 分页入参统一收口(R-12):page<0 / size<=0 不再 500,size 上限 100
+        return weddingOrderRepository.findAll(spec, PageUtils.of(page, size));
     }
 
     // 用户:订单详情 = 订单主体 + 状态流转记录,只能看自己的(归属校验)。
@@ -400,7 +401,8 @@ public class OrderServiceImpl implements OrderService {
             query.orderBy(cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
             return cb.and(conditions.toArray(new Predicate[0]));
         };
-        return weddingOrderRepository.findAll(spec, PageRequest.of(page, size));
+        // 分页入参统一收口(R-12):page<0 / size<=0 不再 500,size 上限 100
+        return weddingOrderRepository.findAll(spec, PageUtils.of(page, size));
     }
 
     // 商家:本店铺某订单的履约轨迹。归属校验与接单/拒单同一口径,不能借 orderId 越店查看。
@@ -450,7 +452,8 @@ public class OrderServiceImpl implements OrderService {
             query.orderBy(cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
             return cb.and(conditions.toArray(new Predicate[0]));
         };
-        return weddingOrderRepository.findAll(spec, PageRequest.of(page, size));
+        // 分页入参统一收口(R-14):page<0 / size<=0 不再 500,size=100000 夹取到 100
+        return weddingOrderRepository.findAll(spec, PageUtils.of(page, size));
     }
 
     // 履约监督 · 流转轨迹(FR-A-02-3):某订单从下单至今每一步,按时间正序

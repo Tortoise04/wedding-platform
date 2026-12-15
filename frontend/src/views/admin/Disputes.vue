@@ -293,6 +293,20 @@ function backToList() {
 }
 
 async function finishEvidence() {
+  // 结束后进入仲裁阶段，不可退回，先二次确认（与裁决等不可逆操作口径一致）
+  try {
+    await ElMessageBox.confirm(
+      '确认结束举证？结束后进入仲裁阶段，不可退回。',
+      '结束举证确认',
+      {
+        confirmButtonText: '确认结束',
+        cancelButtonText: '再看看',
+        type: 'warning'
+      }
+    )
+  } catch (e) {
+    return // 用户取消：不发请求
+  }
   try {
     await http.post(`/admin/disputes/${curId.value}/finish-evidence`)
     ElMessage.success('已结束举证')

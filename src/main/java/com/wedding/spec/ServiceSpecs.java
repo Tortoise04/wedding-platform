@@ -16,9 +16,15 @@ import java.util.Collection;
 public class ServiceSpecs {
 
     // 门户搜索框:按关键词模糊匹配服务名
+    //
+    // 关键词里的 LIKE 通配符必须先转义,否则用户输入 % 或 _ 会被当成通配符命中全部(R-04)。
+    // 与管理端商家关键字(MerchantServiceImpl.listMerchantsForAdmin)同一写法:
+    // 先转义 \、%、_,再拼 %...%;MySQL 默认以反斜杠作为 LIKE 的转义符,无需额外 ESCAPE 子句。
     public static Specification<WeddingService> keywordLike(String keyword) {
+        String escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        String like = "%" + escaped + "%";
         return (root, query, cb) ->
-                cb.like(root.get("name"), "%" + keyword + "%");
+                cb.like(root.get("name"), like);
     }
     // 按分类筛选服务
     public static Specification<WeddingService> categoryEquals(Long categoryId) {
@@ -62,6 +68,15 @@ public class ServiceSpecs {
     public static Specification<WeddingService> shelfOn() {
         return (root, query, cb) ->
                 cb.equal(root.get("shelfStatus"), 1);
+    }
+
+    // 门户:只列审核通过的服务(auditStatus = APPROVED)
+    //
+    // 与 shelfOn() 一起构成公开可见性闸门(R-01):待审 / 驳回的服务即使因异常数据被置成
+    // shelfStatus=1,也不能出现在门户检索结果里。
+    public static Specification<WeddingService> auditApproved() {
+        return (root, query, cb) ->
+                cb.equal(root.get("auditStatus"), "APPROVED");
     }
 
     // 门户:按可约日期筛 —— 该服务这一天必须有一条 status=1 的档期。

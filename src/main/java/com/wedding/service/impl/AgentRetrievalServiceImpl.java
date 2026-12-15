@@ -26,8 +26,24 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
 
     private final AgentChunkRepository chunkRepository;
 
-    // 同一来源最多取 1 片:引用列表里不出现"同一个服务两张卡"
+    // 同一来源最多取 1 片:引用列表里不出现"同一个服务两张卡"。
+    // 服务描述片已并入类目/价格/单位(R-26),所以同源只留一片也不会丢价格信息。
     private static final int PER_SOURCE_CAP = 1;
+
+    // R-25:问句里高频、但对"哪条资料相关"没有区分度的词元(2-gram/英文词)。
+    // 只做词元过滤,不为单条 query 调阈值 —— 过滤后仍按"命中词元数 + 标题加权"排序。
+    private static final Set<String> STOP_WORDS = Set.of(
+            // 下发要求必须覆盖的泛词
+            "平台", "婚礼", "婚庆", "你们", "我们", "帮我", "请问", "一下", "怎么", "什么",
+            "如何", "可以", "能否", "是否", "有没有", "没有", "有没", "哪些", "哪个", "这个",
+            "那个", "的话", "还是", "或者", "但是", "因为", "所以", "如果", "需要", "一个", "一些",
+            // 补充的明显泛词/问句碎片(与监控台热词统计的停用词口径大致对齐)
+            "他们", "谢谢", "你好", "想要", "多少", "为什", "么样", "我的", "你的", "时候",
+            "现在", "就是", "不是", "是不", "有什", "么办", "么处", "处理", "问题", "推荐",
+            "能不能", "能不", "不能", "哪家", "我要", "我想", "想退",
+            // 领域内过于宽泛的词:单说"商家/服务"无法区分 KB 与服务,过滤后"怎么成为商家""怎么找服务"仍能靠
+            // "成为/找服"等词命中标题;"我要投诉商家"则靠"投诉"命中 KB#9,不会被所有含"商家"的条目淹没
+            "商家", "服务");
 
     @Override
     public List<AgentCitation> search(String query, int limit) {
@@ -124,7 +140,9 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
         return n;
     }
 
-    // 分词:英文/数字按词,中文按 2-gram(领域词短,2-gram 足够;再长的词会被多个 gram 命中)
+    // 分词:英文/数字按词,中文按 2-gram(领域词短,2-gram 足够;再长的词会被多个 gram 命中)。
+    // R-25:再过滤掉停用词元;过滤后为空直接返回空,不回落原词元 —— 与"低相关不召回"一致,
+    // 也保证推荐接口对"只含停用词的关键词"返回空结果(R-34),避免"婚礼/平台"这类词拉入泛化结果。
     static List<String> tokens(String query) {
         Set<String> out = new LinkedHashSet<>();
         StringBuilder ascii = new StringBuilder();
@@ -155,7 +173,13 @@ public class AgentRetrievalServiceImpl implements AgentRetrievalService {
         if (cjk.length() > 0) {
             addCjk(out, cjk);
         }
-        return new ArrayList<>(out);
+        List<String> terms = new ArrayList<>();
+        for (String term : out) {
+            if (!STOP_WORDS.contains(term)) {
+                terms.add(term);
+            }
+        }
+        return terms;
     }
 
     private static void addAscii(Set<String> out, StringBuilder buf) {

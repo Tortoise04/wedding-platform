@@ -14,8 +14,11 @@ export function getAgentStats(days = 7) {
 }
 
 // 有调用记录的会话（轨迹页左栏）
-export function listAgentConversations(limit = 50) {
-  return http.get('/admin/agent/conversations', { params: { limit } })
+// 筛选条件（limit/keyword/role/from/to/failedOnly）都必须是顶层 query 参数。
+// 注意不要把整个对象再包一层传进来：axios 会把 `limit={...}` 序列化成 `limit[limit]=...`，
+// 后端只认顶层参数，结果就是所有筛选条件静默失效（R-15）。
+export function listAgentConversations(params = {}) {
+  return http.get('/admin/agent/conversations', { params: { limit: 50, ...params } })
 }
 
 // 某会话的完整时间线（轨迹页右栏）

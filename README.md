@@ -3,7 +3,7 @@
 > **一个单体应用，四端共用一套账号体系**：游客浏览门户、用户下单、商家履约、管理员治理。
 > 后端 Spring Boot 3 + JPA + MySQL，前端 Vue 3 + Vite + Element Plus，**前后端同仓**，从需求到测试的全套工程文档一起放在 `docs/`。
 
-`Java 17` · `Spring Boot 3.5.6` · `MySQL 8.0` · `Vue 3` · `Vite` · `Element Plus` · `JWT` · 25 张表 · 102 条接口 · 332 条验收用例
+`Java 17` · `Spring Boot 3.5.6` · `MySQL 8.0` · `Vue 3` · `Vite` · `Element Plus` · `JWT` · 25 张表 · 117 条接口 · 332 条验收用例
 
 ---
 
@@ -37,7 +37,7 @@
 
 ![系统总体架构图](docs/图/08_系统总体架构图.png)
 
-四层：**表现层**（Vue 三端 + 门户）→ **接口层**（`JwtInterceptor` 鉴权 + `Result` 统一返回 + 全局异常）→ **业务层**（20 个 Service 实现，状态规则与事务边界都在这里）→ **数据层**（Spring Data JPA + MySQL 18 表）。
+四层：**表现层**（Vue 三端 + 门户）→ **接口层**（`JwtInterceptor` 鉴权 + `Result` 统一返回 + 全局异常）→ **业务层**（26 个 Service 实现，状态规则与事务边界都在这里）→ **数据层**（Spring Data JPA + MySQL 25 表）。
 
 分层边界、一次请求的完整链路、五个关键机制的细节，见 **[docs/架构说明.md](docs/架构说明.md)**。
 
@@ -50,7 +50,7 @@
 | 后端 | Spring Boot 3.5.6 · Spring Data JPA(Hibernate) · MySQL 8.0 · JWT(jjwt) · spring-security-crypto(仅 BCrypt) · WebSocket · Spring AI 1.0.3 |
 | 前端 | Vue 3 · Vite · Vue Router · Element Plus · axios |
 | 编译/运行 | Java 17 编译目标（本机 JDK 23 运行）· Node 24 · npm |
-| 数据 | 25 张表 / 4 个域（账号与商家 · 服务与检索 · 交易与履约 · 互动与治理） |
+| 数据 | 25 张表 / 5 个域（账号与商家 · 服务与检索 · 交易与履约 · 互动与治理 · 智能助手） |
 
 ---
 
@@ -58,15 +58,16 @@
 
 ### 1. 数据库
 
-MySQL 8.0，库名 `wedding`。在**仓库根目录**依次执行三条（`schema.sql` 会先 DROP 同名表，**只在开发环境用**）：
+MySQL 8.0，库名 `wedding`。在**仓库根目录**依次执行四条（`schema.sql` 会先 DROP 同名表，**只在开发环境用**）：
 
 ```bash
 mysql -u root -p --default-character-set=utf8mb4 -e "source sql/schema.sql"
 mysql -u root -p --default-character-set=utf8mb4 -e "source sql/dev_seed.sql"
+mysql -u root -p --default-character-set=utf8mb4 -e "source sql/dev_seed_extra.sql"
 mysql -u root -p --default-character-set=utf8mb4 -e "source sql/dev_seed_more.sql"
 ```
 
-- 第二条只建「3 个演示账号 + 6 个分类 + 1 个演示店铺」，**没有服务、订单、评价**；第三条才是可浏览的演示主体（4 商家 / 18 服务 / 14 订单 / 6 评价 + 公告资讯），漏跑会看到一个空门户。
+- 第二条只建「3 个演示账号 + 6 个分类 + 1 个演示店铺」，**没有服务、订单、评价**；第三条补 5 家商家 / 12 个服务 / 4 笔订单；第四条补 4 家商家 / 18 个服务 / 14 笔订单 / 6 条评价 + 公告资讯。四条跑完是可浏览的演示主体（共 10 商家 / 30 服务 / 18 订单 / 6 评价），漏跑会看到一个空门户。
 - `sql/migrate_*.sql` 是给**已经建过库的老环境**做增量用的，新建库不用跑；脚本内部有 `information_schema` 守卫，误跑也是空操作。
 
 ### 2. 配置（数据库口令与 JWT 密钥，不进仓库）
@@ -132,11 +133,11 @@ npm run dev
 
 | 文档 | 内容 |
 |---|---|
-| **[docs/架构说明.md](docs/架构说明.md)** | 分层、请求链路、18 表 4 域、两条状态机、五个关键机制 |
+| **[docs/架构说明.md](docs/架构说明.md)** | 分层、请求链路、25 表 5 域、两条状态机、五个关键机制 |
 | [docs/01_需求分析说明书.md](docs/01_需求分析说明书.md) | 15 个功能模块 / 33 条用例 / 6 类非功能需求 / 5 张业务流程图 |
 | [docs/02_系统总体设计说明书.md](docs/02_系统总体设计说明书.md) | **117 条接口全量清单** / 功能模块设计 / 关键技术设计 / 安全设计 |
 | [docs/03_数据库设计说明书.md](docs/03_数据库设计说明书.md) | 25 张表的字段 / 索引 / 约束 + 4 张分域 ER 图 |
-| [docs/04_测试用例与记录.md](docs/04_测试用例与记录.md) | **332 条用例全部通过** + 42 处缺陷记录（现象/根因/处理/证据） |
+| [docs/04_测试用例与记录.md](docs/04_测试用例与记录.md) | **332 条用例全部通过** + 42 处历史缺陷记录（现象/根因/处理/证据）+ 2026-12-14 三端独立审查 37 处（见[整改台账](docs/审查缺陷汇总与整改台账-2026-12-15.md)） |
 | [docs/AI工程化说明.md](docs/AI工程化说明.md) | 这套代码与文档是怎么在 AI 参与下被约束产出的 |
 
 文档地图与阅读路径见 **[docs/README.md](docs/README.md)**。
@@ -147,13 +148,13 @@ npm run dev
 
 ```
 wedding-platform/
-├── src/main/java/com/wedding/     后端（147 个 .java）
-│   ├── entity/          18 个实体，与 sql/schema.sql 的 25 张表一一对应
+├── src/main/java/com/wedding/     后端（约 218 个 .java）
+│   ├── entity/          25 个实体，与 sql/schema.sql 的 25 张表一一对应
 │   ├── enums/           订单 / 争议 / 审核 / 处罚 / 举证类型等状态枚举
-│   ├── repository/      18 个数据访问接口（含聚合统计）
+│   ├── repository/      25 个数据访问接口（含聚合统计）
 │   ├── spec/            ServiceSpecs：检索条件的可组合拼装
-│   ├── service/ + impl/ 20 个业务实现，状态规则与事务边界
-│   ├── controller/      29 个（Admin* 9 / Merchant* 7 / 其余 13）
+│   ├── service/ + impl/ 26 个业务实现，状态规则与事务边界
+│   ├── controller/      33 个（Admin* 9 / Merchant* 7 / 其余 17）
 │   ├── dto/             请求响应对象（实体不直接当响应体）
 │   ├── annotation/      @RequireLogin / @RequireMerchant / @RequireAdmin
 │   ├── interceptor/     JwtInterceptor：四级权限 + 商家停用即时失效
@@ -169,7 +170,7 @@ wedding-platform/
 │       ├── router/     index.js（meta.roles + beforeEach 守卫）
 │       └── store/      登录态
 ├── sql/                           建表 + 种子 + 增量迁移 + 10 万行检索测试数据
-├── docs/                          四份正式文档 + 架构说明 + 16 张图
+├── docs/                          四份正式文档 + 架构说明 + AI工程化说明 + 三份独立审查报告 + 整改台账 + 16 张图
 └── AGENTS.md                      AI 协作规则（改码前先出方案、三问、验收口径）
 ```
 

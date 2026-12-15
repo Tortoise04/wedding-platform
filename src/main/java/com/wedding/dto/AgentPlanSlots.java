@@ -38,6 +38,10 @@ public class AgentPlanSlots {
         if (guestCount == null) {
             m.add("guestCount");
         }
+        // 风格说了“随便/先不定”会记为“未指定”，不再追问
+        if (isBlank(style)) {
+            m.add("style");
+        }
         return m;
     }
 

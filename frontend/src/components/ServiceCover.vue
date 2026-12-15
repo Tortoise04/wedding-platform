@@ -7,14 +7,14 @@
       :alt="alt"
       loading="lazy"
       decoding="async"
-      @error="broken = true"
+      @error="onError"
     />
     <span v-if="eyebrow" class="cover-eyebrow">{{ eyebrow }}</span>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { coverFor, categoryName } from '@/lib/imagery'
 
 const props = defineProps({
@@ -24,11 +24,41 @@ const props = defineProps({
   seed: { type: Number, default: null }
 })
 
+// 商家上传的封面：非空字符串才用；空白串/非字符串一律当作没传
+const uploadedSrc = computed(() => {
+  const url = props.service?.coverUrl
+  return typeof url === 'string' && url.trim() ? url.trim() : ''
+})
+// 静态兜底图：seed 只影响这张兜底图，不影响上传封面
+const fallbackSrc = computed(() => coverFor(props.seed === null ? props.service : { ...props.service, id: props.seed }))
+
+// 上传封面加载失败后置 true：src 自动切到静态兜底图；兜底图再失败才进入 broken 占位
+const fallbackTried = ref(false)
 const broken = ref(false)
-const src = computed(() => coverFor(props.seed === null ? props.service : { ...props.service, id: props.seed }))
+
+const src = computed(() => (uploadedSrc.value && !fallbackTried.value ? uploadedSrc.value : fallbackSrc.value))
 const eyebrow = computed(() => categoryName(props.service?.categoryId))
 const alt = computed(() => `${eyebrow.value}实拍：${props.service?.name || '婚礼服务'}`)
 const ratioStyle = computed(() => ({ aspectRatio: typeof props.ratio === 'number' ? String(props.ratio) : props.ratio }))
+
+// 失败分两级：上传封面挂了先退回静态图；已在使用静态图（或没传封面）再挂才显示 broken 占位
+function onError() {
+  if (uploadedSrc.value && !fallbackTried.value && fallbackSrc.value !== uploadedSrc.value) {
+    fallbackTried.value = true
+    return
+  }
+  broken.value = true
+}
+
+// 换服务（coverUrl / categoryId / id 变）或换 seed 时重置回退状态，不能卡在上一个服务的失败态
+watch(uploadedSrc, () => {
+  fallbackTried.value = false
+  broken.value = false
+})
+// 兜底图本身变了（id/categoryId/seed 变化）就允许重新尝试，避免一次失败后永远占位
+watch(fallbackSrc, () => {
+  broken.value = false
+})
 </script>
 
 <style scoped>

@@ -228,6 +228,9 @@ function fmtTime(t) {
 
 async function loadConversations() {
   try {
+    // 参数必须整包是顶层 query（limit/keyword/role/from/to/failedOnly）：
+    // api/adminAgent.js 负责把对象铺进 params，日期由 value-format 保证是 YYYY-MM-DD。
+    // 清空筛选后各字段为 undefined，axios 会省略它们，自然回到全量会话。
     conversations.value = await listAgentConversations({
       limit: 50,
       keyword: filters.keyword || undefined,

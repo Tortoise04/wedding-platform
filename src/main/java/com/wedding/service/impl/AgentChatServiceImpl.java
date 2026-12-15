@@ -2,6 +2,7 @@ package com.wedding.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wedding.dto.AgentChatRequest;
+import com.wedding.dto.AgentPlanChatRequest;
 import com.wedding.dto.AgentChatResponse;
 import com.wedding.dto.AgentChunkHit;
 import com.wedding.dto.AgentMemoryItem;
@@ -18,6 +19,10 @@ import com.wedding.service.AgentRetrievalService;
 import com.wedding.service.AgentMemoryService;
 import com.wedding.service.AgentTraceStore;
 import com.wedding.service.StatsService;
+import com.wedding.service.AgentPlanService;
+import com.wedding.dto.AgentPlanChatResponse;
+import com.wedding.enums.PlanStatus;
+import com.wedding.repository.AgentPlanRepository;
 import com.wedding.service.tool.AgentPlatformTools;
 import com.wedding.service.tool.AgentAdminTools;
 import com.wedding.service.tool.AgentShopTools;
@@ -69,6 +74,8 @@ public class AgentChatServiceImpl implements AgentChatService {
     private final EvaluationRepository evaluationRepository;
     private final DisputeRepository disputeRepository;
     private final DisputeEvidenceRepository disputeEvidenceRepository;
+    private final AgentPlanService planService;
+    private final AgentPlanRepository planRepository;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -79,6 +86,8 @@ public class AgentChatServiceImpl implements AgentChatService {
     private static final int CONTEXT_K = 4;
     private static final int TRACE_K = 20;
     private static final int HISTORY_LIMIT = 6;
+    // 正文引用清理后为空时的兜底文案
+    private static final String EMPTY_ANSWER_FALLBACK = "我暂时没想到合适的回答，可以换个问法，或者直接咨询商家。";
 
     // 三个角色共用的事实纪律,再叠加各自的视角
     private static final String COMMON = """
@@ -123,6 +132,8 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 EvaluationRepository evaluationRepository,
                                 DisputeRepository disputeRepository,
                                 DisputeEvidenceRepository disputeEvidenceRepository,
+                                AgentPlanService planService,
+                                AgentPlanRepository planRepository,
                                 ChatClient.Builder chatClientBuilder) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -137,6 +148,8 @@ public class AgentChatServiceImpl implements AgentChatService {
         this.evaluationRepository = evaluationRepository;
         this.disputeRepository = disputeRepository;
         this.disputeEvidenceRepository = disputeEvidenceRepository;
+        this.planService = planService;
+        this.planRepository = planRepository;
         this.chatClient = chatClientBuilder.build();
     }
 
@@ -147,7 +160,8 @@ public class AgentChatServiceImpl implements AgentChatService {
             throw new BusinessException("请先输入问题");
         }
         String question = request.getMessage().trim();
-        if (question.length() > 500) {
+        // R-36:按 code point 计字数,emoji 等代理对按 1 个字算(与 plan/chat 口径一致)
+        if (question.codePointCount(0, question.length()) > 500) {
             throw new BusinessException("问题太长了，请控制在 500 字以内");
         }
 
@@ -155,6 +169,37 @@ public class AgentChatServiceImpl implements AgentChatService {
         // 缺省开启个性化;显式传 false 就是"这次不要用我的画像"
         boolean personalize = !Boolean.FALSE.equals(request.getPersonalize());
         AgentTrace trace = debug ? new AgentTrace() : null;
+
+        // 方案意图:用户说“帮我设计/策划婚礼”或(已有草稿时)说“个性化/换风格/改预算”,直接进引导式方案,
+        // 而不是走 RAG 回答“平台没有定制条目”
+        if ("USER".equals(role) && (isPlanIntent(question) || (hasDraftPlan(userId) && isPlanModify(question)))) {
+            long tp = System.currentTimeMillis();
+            AgentPlanChatRequest req = new AgentPlanChatRequest();
+            req.setMessage(question);
+            // 已有“出过方案”的草稿且这次是重新“设计婚礼” -> 开新的；否则沿用当前草稿(改口)
+            boolean finished = planRepository
+                    .findFirstByUserIdAndStatusOrderByUpdatedAtDesc(userId, PlanStatus.DRAFT)
+                    .map(x -> x.getItems() != null && !x.getItems().isBlank())
+                    .orElse(false);
+            req.setRestart(isPlanIntent(question) && finished);
+            AgentPlanChatResponse pr = planService.chat(userId, req);
+            AgentChatResponse resp = new AgentChatResponse();
+            String baseAnswer = pr.isDone() ? pr.getPlan().getText() : pr.getQuestion();
+            // R-22/R-27~R-29:方案轮次的修正提示(日期顺延/预算人数未采纳)拼在追问或方案正文前,
+            // 走 /chat 方案路由时同样要让用户看到;citations 恒为空
+            String notice = pr.getNotice();
+            resp.setAnswer(notice == null || notice.isBlank() ? baseAnswer : notice + "\n\n" + baseAnswer);
+            resp.setCitations(List.of());
+            resp.setPlan(pr);
+            if (debug) {
+                AgentTrace t = new AgentTrace();
+                addStep(t, "方案", tp, pr.isDone() ? "槽位齐，出方案（version "
+                        + (pr.getPlan() == null ? "-" : pr.getPlan().getVersion()) + "）"
+                        : "缺 " + String.join("/", pr.getMissing()) + "，追问");
+                resp.setTrace(t);
+            }
+            return resp;
+        }
 
         // ① 会话(先定会话,才能把"当前会话"从记忆里排除)
         long t0 = System.currentTimeMillis();
@@ -292,7 +337,7 @@ public class AgentChatServiceImpl implements AgentChatService {
             }
         }
         if (answer == null || answer.isBlank()) {
-            answer = "我暂时没想到合适的回答，可以换个问法，或者直接咨询商家。";
+            answer = EMPTY_ANSWER_FALLBACK;
         }
         answer = answer.trim();
         addStep(trace, "模型", t4, modelName + "，回答 " + answer.length() + " 字"
@@ -321,7 +366,11 @@ public class AgentChatServiceImpl implements AgentChatService {
 
         // ⑥ 引用回填 + 落库
         long t5 = System.currentTimeMillis();
-        List<AgentCitation> usedCitations = pickUsedCitations(answer, citations);
+        // R-23/R-35:扫描正文 [n] -> 按检索结果原编号校验 -> 同源去重 -> 按首次出现顺序重编号 1..k 并改写正文;
+        // 越界/无效编号从正文删除;正文无有效引用时 citations 为空。落库与响应共用这一份最终结果。
+        CitationBackfill backfill = backfillCitations(answer, citations);
+        answer = backfill.answer();
+        List<AgentCitation> usedCitations = backfill.citations();
         AgentMessage assistantMessage = saveMessage(conversation.getId(), "assistant", answer, toJson(usedCitations));
         conversation.setUpdatedAt(java.time.LocalDateTime.now());
         conversationRepository.save(conversation);
@@ -347,6 +396,66 @@ public class AgentChatServiceImpl implements AgentChatService {
             default -> USER_VIEW;
         };
         return COMMON + "\n" + view;
+    }
+
+    // “帮我设计/策划婚礼”类意图
+    private boolean isPlanIntent(String q) {
+        if (q == null) {
+            return false;
+        }
+        return q.matches(".*(设计|策划|规划|安排|出个?方案|做个?方案).{0,6}(婚礼|备婚|婚庆).*")
+                || q.matches(".*(婚礼|备婚|婚庆).{0,6}(设计|策划|规划|方案).*")
+                || q.matches(".*婚礼方案.*");
+    }
+
+    // R-22:显式改口 —— 出现"改成/换成/调整/重来…"才算继续改方案,
+    // 不能因为句子里出现"预算/人数/婚期/风格/方案"等任一槽位词就劫持普通对话
+    private static final Pattern PLAN_MODIFY_EXPLICIT = Pattern.compile(
+            "改成|改为|换成|换为|调整|重来|重新设计|重新安排|改一下|换个|换一个|重做|再来一版|"
+                    + "预算改|人数改|婚期改|风格改|改预算|改人数|改婚期|改风格|改城市|换风格|换预算|换城市|改到|换到|改个");
+
+    // 咨询/检索语气:出现这些词说明用户在问规则或找服务,不应被方案路由劫持
+    private static final Pattern PLAN_CONSULT = Pattern.compile(
+            "推荐|有什么|有哪些|怎么|如何|多少钱|多少|价格|报价|收费|费用|找|查|哪家|吗|？|\\?|"
+                    + "什么|哪个|哪些|有没有|可以|能否|是否|能不能|帮我|请问|一下|介绍|是什么|区别|流程|规则|政策|攻略|咨询");
+
+    // 槽位相关词:预算/人数/婚期/风格/主题/城市 + "数字+单位"写法(20桌/5万/100人/明年五月…)
+    private static final Pattern PLAN_SLOT_WORD = Pattern.compile(
+            "预算|人数|婚期|风格|主题|城市|桌数|"
+                    + "\\d+\\s*(?:万|桌|人|位|月|号|日|元|块)|"
+                    + "[一二两三四五六七八九十百千]+(?:万|桌|人|位|月|号|日)|"
+                    + "明年|今年|后年|中式|西式|森系|户外|简约|复古|轻奢|草坪|花园");
+
+    // "整句很短"的口径(按 code point 计,避免 emoji 误判)
+    private static final int PLAN_MODIFY_SHORT_MAX = 30;
+
+    // 已有草稿时,继续改方案的说法(R-22 收紧):
+    //  ① 显式改口:出现 改成/改为/换成/调整/重来/重新设计… 等;
+    //  ② 短句且只谈槽位:≤30 字、含槽位词、且不含"推荐/怎么/多少钱/找/吗/？"等咨询词。
+    // 这样"预算2万以内，厦门，20桌，推荐服务"会因为含"推荐"走 RAG,
+    // 而"预算改成2万""中式风格""换成森系"仍进入方案改口。
+    private boolean isPlanModify(String q) {
+        if (q == null) {
+            return false;
+        }
+        String t = q.trim();
+        if (t.isEmpty()) {
+            return false;
+        }
+        if (PLAN_MODIFY_EXPLICIT.matcher(t).find()) {
+            return true;
+        }
+        if (t.codePointCount(0, t.length()) > PLAN_MODIFY_SHORT_MAX) {
+            return false;
+        }
+        if (PLAN_CONSULT.matcher(t).find()) {
+            return false;
+        }
+        return PLAN_SLOT_WORD.matcher(t).find();
+    }
+
+    private boolean hasDraftPlan(Long userId) {
+        return planRepository.findFirstByUserIdAndStatusOrderByUpdatedAtDesc(userId, PlanStatus.DRAFT).isPresent();
     }
 
     // 数据类问题才注入统计,避免每句话都塞几百 token
@@ -554,23 +663,68 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     private static final Pattern CITE = Pattern.compile("\\[(\\d+)]");
 
-    List<AgentCitation> pickUsedCitations(String answer, List<AgentCitation> all) {
-        Matcher m = CITE.matcher(answer);
-        List<Integer> cited = new ArrayList<>();
-        while (m.find()) {
-            cited.add(Integer.parseInt(m.group(1)));
-        }
-        if (cited.isEmpty()) {
-            return all.subList(0, Math.min(3, all.size()));
-        }
-        // 去重:同一来源(如同一个服务的两段描述)只保留编号最小的那条,避免引用卡片重复
-        Map<String, AgentCitation> bySource = new LinkedHashMap<>();
+    // 引用回填的最终结果:改写后的正文 + 与正文编号一一对应的引用列表
+    record CitationBackfill(String answer, List<AgentCitation> citations) {
+    }
+
+    // R-23 + R-35:引用回填/正文清理。
+    // 步骤:① 顺序扫描正文里的 [n];② 只认能在 all(检索前 K 条,编号 1..K)里按原编号对上的;
+    //      ③ 同一来源(sourceType#sourceId)只保留一条,同源后续标记指回已有的新编号;
+    //      ④ 按首次出现顺序把保留的引用重编号为 1..k,并把正文里的标记同步改写;
+    //      ⑤ 对不上/越界的编号(如 [9])直接从正文删除;正文没有任何有效引用时 citations 为空,不再回退前 3 条。
+    // 落库 t_agent_message.citations 与响应 resp.citations 都使用这里返回的同一份列表。
+    CitationBackfill backfillCitations(String answer, List<AgentCitation> all) {
+        Map<Integer, AgentCitation> byIndex = new LinkedHashMap<>();
         for (AgentCitation c : all) {
-            if (cited.contains(c.getIndex())) {
-                bySource.putIfAbsent(c.getSourceType() + "#" + c.getSourceId(), c);
+            if (c.getIndex() != null) {
+                byIndex.put(c.getIndex(), c);
             }
         }
-        return new ArrayList<>(bySource.values());
+        Map<String, Integer> sourceToNewIndex = new LinkedHashMap<>();
+        List<AgentCitation> kept = new ArrayList<>();
+        Matcher m = CITE.matcher(answer == null ? "" : answer);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            int oldIndex;
+            try {
+                oldIndex = Integer.parseInt(m.group(1));
+            } catch (NumberFormatException e) {
+                m.appendReplacement(sb, "");
+                continue;
+            }
+            AgentCitation hit = byIndex.get(oldIndex);
+            if (hit == null) {
+                // 未检索到的编号:删除标记,避免正文留下裸 [9] 或编造来源
+                m.appendReplacement(sb, "");
+                continue;
+            }
+            String sourceKey = hit.getSourceType() + "#" + hit.getSourceId();
+            Integer newIndex = sourceToNewIndex.get(sourceKey);
+            if (newIndex == null) {
+                newIndex = kept.size() + 1;
+                sourceToNewIndex.put(sourceKey, newIndex);
+                kept.add(copyWithIndex(hit, newIndex));
+            }
+            m.appendReplacement(sb, Matcher.quoteReplacement("[" + newIndex + "]"));
+        }
+        m.appendTail(sb);
+        String cleaned = sb.toString().trim();
+        if (cleaned.isEmpty()) {
+            cleaned = EMPTY_ANSWER_FALLBACK;
+        }
+        return new CitationBackfill(cleaned, kept);
+    }
+
+    private AgentCitation copyWithIndex(AgentCitation src, int index) {
+        AgentCitation c = new AgentCitation();
+        c.setIndex(index);
+        c.setChunkId(src.getChunkId());
+        c.setSourceType(src.getSourceType());
+        c.setSourceId(src.getSourceId());
+        c.setSourceField(src.getSourceField());
+        c.setSnippet(src.getSnippet());
+        c.setTitle(src.getTitle());
+        return c;
     }
 
     private String typeLabel(String type) {

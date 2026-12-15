@@ -194,6 +194,7 @@ import {
 import http from '@/api/http'
 import ServiceCover from '@/components/ServiceCover.vue'
 import { coverFor } from '@/lib/imagery'
+import { priceText } from '@/lib/money'
 
 const router = useRouter()
 
@@ -220,7 +221,7 @@ const filtered = computed(() => {
 
 // 商家没有 logo，按经营范围关键词推断分类，取对应真实实拍图
 const SCOPE_RULES = [
-  ['场地', 1], ['套餐', 2], ['司仪', 3], ['主持', 3],
+  ['套餐', 1], ['场地', 2], ['司仪', 3], ['主持', 3],
   ['摄影', 4], ['跟拍', 4], ['婚纱', 5], ['礼服', 5],
   ['婚车', 6], ['车队', 6]
 ]
@@ -231,10 +232,6 @@ function categoryOf(m) {
 }
 const coverOf = m => coverFor({ id: m?.id, categoryId: categoryOf(m) })
 
-const priceText = v => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 0 }) : '—'
-}
 const scoreText = v => {
   const n = Number(v)
   return Number.isFinite(n) && n > 0 ? n.toFixed(1) : '—'

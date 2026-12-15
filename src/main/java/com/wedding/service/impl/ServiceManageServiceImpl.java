@@ -1,8 +1,10 @@
 package com.wedding.service.impl;
 
+import com.wedding.common.PageUtils;
 import com.wedding.dto.CaseCreateRequest;
 import com.wedding.dto.ScheduleSettingRequest;
 import com.wedding.dto.ServicePublishRequest;
+import com.wedding.entity.Category;
 import com.wedding.entity.Merchant;
 import com.wedding.entity.Penalty;
 import com.wedding.entity.ServiceCase;
@@ -10,6 +12,7 @@ import com.wedding.entity.ServiceSchedule;
 import com.wedding.entity.WeddingService;
 import com.wedding.enums.PenaltyType;
 import com.wedding.exception.BusinessException;
+import com.wedding.repository.CategoryRepository;
 import com.wedding.repository.MerchantRepository;
 import com.wedding.repository.PenaltyRepository;
 import com.wedding.repository.ServiceCaseRepository;
@@ -21,7 +24,6 @@ import com.wedding.service.ServiceManageService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,10 +44,14 @@ public class ServiceManageServiceImpl implements ServiceManageService {
     // 时段白名单:前端下拉固定这四项,后端再兜一层,脏值不入库
     private static final java.util.Set<String> SLOTS = java.util.Set.of("整天", "上午", "下午", "晚间");
 
+    // 服务价格上限:与 t_service.price DECIMAL(10,2) 对齐(整数 8 位 + 小数 2 位)
+    private static final BigDecimal MAX_PRICE = new BigDecimal("99999999.99");
+
     private final WeddingServiceRepository weddingServiceRepository;
     private final ServiceScheduleRepository serviceScheduleRepository;
     private final ServiceCaseRepository serviceCaseRepository;
     private final MerchantRepository merchantRepository;
+    private final CategoryRepository categoryRepository;
     private final MerchantService merchantService;
     private final PenaltyRepository penaltyRepository;
 
@@ -60,27 +66,19 @@ public class ServiceManageServiceImpl implements ServiceManageService {
 
         Merchant shop = merchantService.getMyShop(userId);
 
-        // 1.5 入参校验:与 editService 保持一致,不能让空表单一路存进库报 500
-        if (request.getName() == null || request.getName().isBlank()) {
-            throw new BusinessException("服务名称不能为空");
-        }
-        if (request.getCategoryId() == null) {
-            throw new BusinessException("服务分类不能为空");
-        }
-        if (request.getPrice() == null) {
-            throw new BusinessException("服务价格不能为空");
-        }
+        // 1.5 入参校验:与 editService 共用同一套规则,全部在写库前拦下,不产生记录(R-07 / R-08)
+        validateServiceRequest(request);
 
         // 2. 建服务
         WeddingService s = new WeddingService();
         s.setMerchantId(shop.getId());          // ★ 后端解析
         s.setCategoryId(request.getCategoryId());
-        s.setName(request.getName());
+        s.setName(request.getName().trim());
         s.setCoverUrl(request.getCoverUrl());
         s.setDescription(request.getDescription());
         s.setContent(request.getContent());
         s.setPrice(request.getPrice());
-        s.setUnit(request.getUnit());
+        s.setUnit(normalizeUnit(request.getUnit()));
         s.setAuditStatus("PENDING");            // 等管理员审核
         s.setShelfStatus(0);                    // 默认下架
         s.setViewCount(0);
@@ -99,8 +97,16 @@ public class ServiceManageServiceImpl implements ServiceManageService {
         if (!s.getMerchantId().equals(shop.getId())) {                        // ★ 归属校验
             throw new BusinessException("无权操作其他店铺的服务");
         }
+        // ★ 枚举校验(R-06):与管理端 adminToggleShelf 一致,只认 0/1,脏值不能落库
+        if (shelfStatus == null || (shelfStatus != 0 && shelfStatus != 1)) {
+            throw new BusinessException("上下架状态只能是 0 或 1");
+        }
+        // ★ 审核闸门(R-01):只有审核通过的服务才能上架,否则等于绕过内容审核;下架随时允许
+        if (shelfStatus == 1 && !"APPROVED".equals(s.getAuditStatus())) {
+            throw new BusinessException("只有审核通过的服务才能上架");
+        }
         // ★ 上架前卡一道:存在生效中的 SERVICE_OFF 罚单,说明是被平台下架的,商家不能自己再顶上来
-        if (shelfStatus != null && shelfStatus == 1 && hasActiveServiceOff(serviceId)) {
+        if (shelfStatus == 1 && hasActiveServiceOff(serviceId)) {
             // 文案与管理端 adminToggleShelf 一字不差:同一个拦截理由,不该换个入口就说另一套话
             throw new BusinessException("该服务已被平台下架（处罚中），请先解除处罚再上架");
         }
@@ -175,12 +181,8 @@ public class ServiceManageServiceImpl implements ServiceManageService {
         if (!s.getMerchantId().equals(shop.getId())) {
             throw new BusinessException("无权操作其他店铺的服务");
         }
-        if (request.getName() == null || request.getName().isBlank()) {
-            throw new BusinessException("服务名称不能为空");
-        }
-        if (request.getPrice() == null) {
-            throw new BusinessException("服务价格不能为空");
-        }
+        // ★ 与 publish 同一套校验:分类必填且启用、价格范围 / 精度、字段长度都在写库前拦下
+        validateServiceRequest(request);
         // 1) 回填之前先留一份旧值快照(★ 必须取在 set 之前,set 之后旧值就没了)
         Long oldCategoryId = s.getCategoryId();
         String oldName = s.getName();
@@ -191,12 +193,12 @@ public class ServiceManageServiceImpl implements ServiceManageService {
         String oldUnit = s.getUnit();
         // 2) 回填新值(与原来逐行一致)
         s.setCategoryId(request.getCategoryId());
-        s.setName(request.getName());
+        s.setName(request.getName().trim());
         s.setCoverUrl(request.getCoverUrl());
         s.setDescription(request.getDescription());
         s.setContent(request.getContent());
         s.setPrice(request.getPrice());
-        s.setUnit(request.getUnit());
+        s.setUnit(normalizeUnit(request.getUnit()));
         // 3) 逐字段比对新旧值,判断有没有实质变化。
         //    String / Long 用 null 安全的 Objects.equals(两边都 null 视为相同);
         //    price 用 compareTo —— 4.9 与 4.90 的 scale 不同但数值相等,不能算变化。
@@ -219,6 +221,58 @@ public class ServiceManageServiceImpl implements ServiceManageService {
             s.setShelfStatus(0);           // 同时下架
         }
         return weddingServiceRepository.save(s);
+    }
+
+    // 服务发布 / 编辑共用的入参校验(R-07 / R-08):全部在写库前完成,失败即 400、不留任何记录。
+    // ★ 文案与列宽一一对应:name ≤100、description ≤500、cover_url ≤255、unit ≤20、content ≤15000、
+    //   price 非负且 ≤99999999.99 且最多 2 位小数;分类必须存在且启用(编辑时同样必填)。
+    private void validateServiceRequest(ServicePublishRequest request) {
+        if (request.getName() == null || request.getName().isBlank()) {
+            throw new BusinessException("服务名称不能为空");
+        }
+        if (request.getName().trim().length() > 100) {
+            throw new BusinessException("服务名称不能超过 100 个字符");
+        }
+        if (request.getDescription() != null && request.getDescription().length() > 500) {
+            throw new BusinessException("服务简介不能超过 500 个字符");
+        }
+        if (request.getCoverUrl() != null && request.getCoverUrl().length() > 255) {
+            throw new BusinessException("封面图地址不能超过 255 个字符");
+        }
+        String unit = normalizeUnit(request.getUnit());
+        if (unit != null && unit.length() > 20) {
+            throw new BusinessException("计价单位不能超过 20 个字符");
+        }
+        if (request.getContent() != null && request.getContent().length() > 15000) {
+            throw new BusinessException("服务内容不能超过 15000 个字符");
+        }
+        if (request.getPrice() == null) {
+            throw new BusinessException("服务价格不能为空");
+        }
+        if (request.getPrice().signum() < 0) {
+            throw new BusinessException("服务价格不能为负数");
+        }
+        if (request.getPrice().compareTo(MAX_PRICE) > 0) {
+            throw new BusinessException("服务价格不能超过 99999999.99");
+        }
+        // 3 位小数会被 DECIMAL(10,2) 四舍五入,响应与落库值对不上,直接拒绝
+        if (request.getPrice().stripTrailingZeros().scale() > 2) {
+            throw new BusinessException("服务价格最多保留 2 位小数");
+        }
+        if (request.getCategoryId() == null) {
+            throw new BusinessException("服务分类不能为空");
+        }
+        // category_id 无外键:不校验就会落成孤儿分类,或挂到已停用的分类上
+        Category category = categoryRepository.findById(request.getCategoryId())
+                .orElseThrow(() -> new BusinessException("服务分类不存在或已停用"));
+        if (category.getStatus() == null || category.getStatus() != 1) {
+            throw new BusinessException("服务分类不存在或已停用");
+        }
+    }
+
+    // 计价单位归一:两端空格不算内容,trim 后再落库;null 保持 null
+    private String normalizeUnit(String unit) {
+        return unit == null ? null : unit.trim();
     }
 
     // 【商家端】设置档期:dates × slots 的笛卡尔积,每个组合落一条"可预约"档期(FR-M-02-4)。
@@ -443,20 +497,16 @@ public class ServiceManageServiceImpl implements ServiceManageService {
         if (!s.getMerchantId().equals(shop.getId())) {
             throw new BusinessException("无权操作其他店铺的服务");
         }
-        if (request.getImageUrl() == null || request.getImageUrl().isBlank()) {
-            throw new BusinessException("案例图片不能为空");
-        }
-        String addVideoUrl = normalizeVideoUrl(request.getVideoUrl());
+        // 校验 + 归一全部放在写库前:任何一项不过都不落记录(R-08)
+        NormalizedCase fields = validateAndNormalizeCase(request);
         ServiceCase c = new ServiceCase();
         c.setServiceId(serviceId);
-        c.setImageUrl(request.getImageUrl());
-        c.setVideoUrl(addVideoUrl);
-        c.setTitle(request.getTitle());
-        c.setDescription(normalizeCaseDescription(request.getDescription()));
+        c.setImageUrl(fields.imageUrl());
+        c.setVideoUrl(fields.videoUrl());
+        c.setTitle(fields.title());
+        c.setDescription(fields.description());
         c.setSortOrder(request.getSortOrder() == null ? 0 : request.getSortOrder());
-        // 分类留空就存 null,不把空串写进库
-        String addCategory = request.getCategory() == null ? null : request.getCategory().trim();
-        c.setCategory(addCategory == null || addCategory.isEmpty() ? null : addCategory);
+        c.setCategory(fields.category());
         return serviceCaseRepository.save(c);
     }
 
@@ -478,19 +528,15 @@ public class ServiceManageServiceImpl implements ServiceManageService {
         if (!c.getServiceId().equals(serviceId)) {
             throw new BusinessException("该案例不属于该服务");
         }
-        if (request.getImageUrl() == null || request.getImageUrl().isBlank()) {
-            throw new BusinessException("案例图片不能为空");
-        }
-        String updVideoUrl = normalizeVideoUrl(request.getVideoUrl());
+        // 校验 + 归一全部放在写库前:任何一项不过都保持原记录不动(R-08)
+        NormalizedCase fields = validateAndNormalizeCase(request);
         // 只覆盖内容六项,serviceId 与 createdAt 保持原值
-        c.setImageUrl(request.getImageUrl());
-        c.setVideoUrl(updVideoUrl);
-        c.setTitle(request.getTitle());
-        c.setDescription(normalizeCaseDescription(request.getDescription()));
+        c.setImageUrl(fields.imageUrl());
+        c.setVideoUrl(fields.videoUrl());
+        c.setTitle(fields.title());
+        c.setDescription(fields.description());
         c.setSortOrder(request.getSortOrder() == null ? 0 : request.getSortOrder());
-        // 分类留空就存 null,不把空串写进库
-        String updCategory = request.getCategory() == null ? null : request.getCategory().trim();
-        c.setCategory(updCategory == null || updCategory.isEmpty() ? null : updCategory);
+        c.setCategory(fields.category());
         return serviceCaseRepository.save(c);
     }
 
@@ -505,6 +551,36 @@ public class ServiceManageServiceImpl implements ServiceManageService {
             throw new BusinessException("该案例不属于该服务");
         }
         serviceCaseRepository.delete(c);
+    }
+
+    // 案例新增 / 编辑共用的校验 + 归一(R-08):
+    //   imageUrl 必填且 ≤255、videoUrl ≤255、title ≤100、category ≤20、description ≤500;
+    //   空白视频 / 说明 / 分类统一存 null,标题保持既有语义(不 trim)。
+    private NormalizedCase validateAndNormalizeCase(CaseCreateRequest request) {
+        if (request.getImageUrl() == null || request.getImageUrl().isBlank()) {
+            throw new BusinessException("案例图片不能为空");
+        }
+        if (request.getImageUrl().length() > 255) {
+            throw new BusinessException("案例图片地址不能超过 255 个字符");
+        }
+        if (request.getTitle() != null && request.getTitle().length() > 100) {
+            throw new BusinessException("案例标题不能超过 100 个字符");
+        }
+        // 分类留空就存 null,不把空串写进库;超长直接拦下(varchar(20))
+        String category = request.getCategory() == null ? null : request.getCategory().trim();
+        if (category != null && category.isEmpty()) {
+            category = null;
+        }
+        if (category != null && category.length() > 20) {
+            throw new BusinessException("案例分类不能超过 20 个字符");
+        }
+        String videoUrl = normalizeVideoUrl(request.getVideoUrl());
+        String description = normalizeCaseDescription(request.getDescription());
+        return new NormalizedCase(request.getImageUrl(), videoUrl, request.getTitle(), description, category);
+    }
+
+    // 案例校验后的归一结果(仅类内使用,避免新增 / 编辑两处重复拼装)
+    private record NormalizedCase(String imageUrl, String videoUrl, String title, String description, String category) {
     }
 
     // 案例说明归一:空白存 null;超过 500 字直接拦下(库里是 varchar(500),不拦会落成 500 报错)。
@@ -528,6 +604,9 @@ public class ServiceManageServiceImpl implements ServiceManageService {
             return null;
         }
         String trimmed = videoUrl.trim();
+        if (trimmed.length() > 255) {
+            throw new BusinessException("案例视频地址不能超过 255 个字符");
+        }
         String lower = trimmed.toLowerCase();
         if (!lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".mov")) {
             throw new BusinessException("案例视频只支持 mp4/webm/mov");
@@ -539,7 +618,8 @@ public class ServiceManageServiceImpl implements ServiceManageService {
     @Override
     public Page<WeddingService> listMyServices(Long userId, int page, int size) {
         Merchant shop = merchantService.getMyShop(userId);
-        return weddingServiceRepository.findByMerchantIdOrderByCreatedAtDescIdDesc(shop.getId(), PageRequest.of(page, size));
+        // 分页入参统一收口(R-12):page<0 / size<=0 不再 500,size 上限 100
+        return weddingServiceRepository.findByMerchantIdOrderByCreatedAtDescIdDesc(shop.getId(), PageUtils.of(page, size));
     }
 
     // 【管理端】服务列表:按内容审核状态筛选(不传 = 全部),发布时间倒序 + id 兜底。
